@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="美国全量筛查 Skill — 指令全文与交付文件浏览器。28 列 CSV 台账、Excel 工作簿、筛查摘要的网页化呈现。">
+<title>美国全量筛查 Skill · 交付文件浏览器</title>
+<link rel="stylesheet" href="assets/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f5bd8'/%3E%3Cpath d='M16 20h32M16 32h32M16 44h20' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<div class="app">
+
+  <!-- ============ 侧栏 ============ -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark">US</div>
+      <div class="brand-text">
+        <strong>美国全量筛查</strong>
+        <span>us-construction-list</span>
+      </div>
+    </div>
+
+    <div class="sidebar-label">导航</div>
+    <nav class="nav" id="nav">
+      <a href="#overview"     class="nav-item active" data-view="overview"><i>01</i>概览</a>
+      <a href="#deliverables" class="nav-item" data-view="deliverables"><i>02</i>交付文件</a>
+      <a href="#viewer"       class="nav-item" data-view="viewer"><i>03</i>台账查看器</a>
+      <a href="#fields"       class="nav-item" data-view="fields"><i>04</i>28 列字段规范</a>
+      <a href="#skill"        class="nav-item" data-view="skill"><i>05</i>Skill 指令全文</a>
+      <a href="#qa"           class="nav-item" data-view="qa"><i>06</i>质量检查</a>
+      <a href="#run"          class="nav-item" data-view="run"><i>07</i>执行筛查 <em class="live">API</em></a>
+    </nav>
+
+    <div class="sidebar-label">原始文件</div>
+    <div class="files">
+      <a class="file-link" href="data/SKILL.md" download><span class="file-ico md">MD</span><span>SKILL.md<small>17.7 KB · 完整指令</small></span></a>
+      <a class="file-link" href="data/README.md" download><span class="file-ico md">MD</span><span>README.md<small>使用说明</small></span></a>
+      <a class="file-link" href="DEPLOY.md" download><span class="file-ico md">MD</span><span>DEPLOY.md<small>部署与配置说明</small></span></a>
+      <a class="file-link" href="us-construction-list-skill.zip" download><span class="file-ico zip">ZIP</span><span>Skill 原始包<small>8.5 KB · 归档</small></span></a>
+      <a class="file-link" href="sample/美国全量筛查_YYYYMMDD.csv" download><span class="file-ico csv">CSV</span><span>28 列表头样例<small>UTF-8 BOM · 空台账</small></span></a>
+    </div>
+
+    <div class="sidebar-foot">
+      <div class="foot-row"><span class="dot"></span>静态站点 · Cloudflare Pages</div>
+      <div class="foot-row dim">资料截点以实际运行为准</div>
+    </div>
+  </aside>
+
+  <!-- ============ 主区 ============ -->
+  <main class="main">
+    <header class="topbar">
+      <div>
+        <div class="crumb">Skill 交付文件浏览器 <span>/</span> <b id="crumb-current">概览</b></div>
+        <h1 id="view-title">美国全量筛查 Skill</h1>
+        <p id="view-sub">从公开证据出发，构建可追溯的美国制造设施筛查台账</p>
+      </div>
+      <div class="top-badges">
+        <span class="badge blue">28 列 CSV</span>
+        <span class="badge orange">9 种状态</span>
+        <span class="badge gray">P0 / P1 / P2</span>
+      </div>
+    </header>
+
+    <div class="content" id="content">
+
+      <!-- ---------- 概览 ---------- -->
+      <section class="view active" id="view-overview">
+        <div class="hero">
+          <div class="hero-main">
+            <div class="kicker">REUSABLE SKILL · 中文交付</div>
+            <h2>把「美国全量筛查」的产出，变成可浏览的网页</h2>
+            <p>本 Skill 从空白候选清单开始，基于公开资料筛查美国境内与中国大陆或香港集团存在可说明关系的制造业工厂、生产线、扩建、改造及相关设施项目，产出一份可追溯的 28 列台账。本站完整呈现这份 Skill 的指令，以及它所产生的每一类文件。</p>
+            <div class="hero-actions">
+              <a class="btn primary" href="#viewer" data-go="viewer">打开台账查看器</a>
+              <a class="btn ghost" href="#fields" data-go="fields">查看 28 列规范</a>
+            </div>
+          </div>
+          <div class="hero-side">
+            <div class="metric"><b>28</b><span>CSV / Excel 固定列</span></div>
+            <div class="metric"><b>9</b><span>状态判定口径</span></div>
+            <div class="metric"><b>3</b><span>行业层级 P0–P2</span></div>
+            <div class="metric"><b>12</b><span>交付前质量检查</span></div>
+          </div>
+        </div>
+
+        <h3 class="sec-h">这个 Skill 会产出什么</h3>
+        <div class="card-grid" id="overview-deliverables"></div>
+
+        <div class="two-col">
+          <div class="panel">
+            <div class="panel-h">启动时必须确定的参数</div>
+            <ul class="check-list" id="launch-params"></ul>
+          </div>
+          <div class="panel">
+            <div class="panel-h">推荐执行顺序</div>
+            <ol class="step-list" id="steps"></ol>
+          </div>
+        </div>
+
+        <h3 class="sec-h">行业层级</h3>
+        <div class="tier-row" id="tiers"></div>
+
+        <h3 class="sec-h">状态分类</h3>
+        <div class="status-grid" id="statuses"></div>
+      </section>
+
+      <!-- ---------- 交付文件 ---------- -->
+      <section class="view" id="view-deliverables">
+        <div class="notice">
+          <b>关于「产生的文件」</b>
+          <p>原始 Skill 包只包含 <code>SKILL.md</code> 与 <code>README.md</code> 两个指令文件，并无已生成的筛查数据。本页展示的是 Skill 规定必须产出的四类交付物及其结构规格；「台账查看器」可在数据生成后直接载入 <code>美国全量筛查_YYYYMMDD.csv</code> 以网页形式浏览，无需 Excel。</p>
+        </div>
+        <div id="deliverables-detail"></div>
+      </section>
+
+      <!-- ---------- 台账查看器 ---------- -->
+      <section class="view" id="view-viewer">
+        <div class="viewer-toolbar">
+          <div class="dropzone" id="dropzone">
+            <div class="dz-ico">⇪</div>
+            <div class="dz-text"><b>拖入或选择 CSV 文件</b><span>支持 <code>美国全量筛查_YYYYMMDD.csv</code>（UTF-8 / BOM，28 列）</span></div>
+            <label class="btn primary sm" for="file-input">选择文件</label>
+            <input type="file" id="file-input" accept=".csv,text/csv" hidden>
+          </div>
+          <div class="toolbar-right">
+            <button class="btn ghost sm" id="btn-schema">载入 28 列结构</button>
+            <button class="btn ghost sm" id="btn-clear">清空</button>
+          </div>
+        </div>
+
+        <div class="viewer-stats" id="viewer-stats"></div>
+
+        <div class="filter-bar" id="filter-bar">
+          <label>状态 <select id="f-status"><option value="">全部</option></select></label>
+          <label>层级 <select id="f-tier"><option value="">全部</option></select></label>
+          <label>关键词 <input id="f-keyword" type="search" placeholder="集团 / 项目 / 地点 / 事实"></label>
+          <span class="filter-info" id="filter-info"></span>
+        </div>
+
+        <div class="table-wrap" id="table-wrap">
+          <div class="empty-state" id="empty-state">
+            <div class="empty-ico">▦</div>
+            <b>尚未载入台账数据</b>
+            <p>把 Skill 生成的 CSV 拖进上方区域，或点击「载入 28 列结构」预览表头规格。</p>
+          </div>
+          <table class="ledger" id="ledger" hidden>
+            <thead id="ledger-head"></thead>
+            <tbody id="ledger-body"></tbody>
+          </table>
+        </div>
+        <p class="hint">提示：网址类字段（事实 1–5、联络依据、LinkedIn、补充核验链接）会自动渲染为可点击链接；单元格内容支持悬停查看完整文本。所有解析均在本地浏览器完成，数据不会上传。</p>
+      </section>
+
+      <!-- ---------- 字段规范 ---------- -->
+      <section class="view" id="view-fields">
+        <div class="notice slim">
+          CSV 必须严格使用以下 <b>28 列，顺序不得改变</b>，编码 <code>UTF-8 with BOM</code>；Excel 工作簿须保留同一份数据、同样的列顺序与完整 URL，且至少包含名为「美国全量筛查」的工作表。
+        </div>
+        <div class="field-tools">
+          <input id="field-search" type="search" placeholder="搜索字段名或规则…">
+          <div class="chips" id="field-chips"></div>
+          <span class="count" id="field-count"></span>
+        </div>
+        <div class="table-wrap">
+          <table class="spec-table" id="field-table">
+            <thead><tr><th style="width:52px">#</th><th style="width:180px">列名</th><th style="width:110px">分组</th><th>填写规则</th></tr></thead>
+            <tbody id="field-body"></tbody>
+          </table>
+        </div>
+        <div class="csv-preview">
+          <div class="panel-h">表头原文（CSV 第一行）</div>
+          <pre id="csv-header"></pre>
+        </div>
+      </section>
+
+      <!-- ---------- Skill 全文 ---------- -->
+      <section class="view" id="view-skill">
+        <div class="skill-layout">
+          <div class="toc"><div class="panel-h">目录</div><div id="toc-list"></div></div>
+          <article class="markdown" id="skill-doc"><div class="loading">正在载入 SKILL.md …</div></article>
+        </div>
+      </section>
+
+      <!-- ---------- 质量检查 ---------- -->
+      <section class="view" id="view-qa">
+        <h3 class="sec-h">交付前必须完成的 12 项检查</h3>
+        <div class="qa-grid" id="qa-list"></div>
+        <h3 class="sec-h">禁止事项</h3>
+        <div class="ban-list" id="ban-list"></div>
+        <h3 class="sec-h">筛查摘要必须包含</h3>
+        <ul class="check-list two-cols" id="summary-list"></ul>
+      </section>
+
+      <!-- ---------- 执行筛查 ---------- -->
+      <section class="view" id="view-run">
+        <div class="notice run-notice">
+          <b>这一页会真正执行筛查</b>
+          <p>调用 <code>/api/screen</code>（<code>public/_worker.js</code> · Cloudflare Pages Advanced Mode Worker），由服务端持有 API Key 调用模型与搜索接口，按 P0 → P1 → P2 <b>分批执行</b>并返回符合 28 列规范的候选行。密钥不会下发到浏览器。每批先执行全部检索词，<b>「事实 1–5」只接受本批检索结果中真实出现的 URL</b>，未配置搜索接口或检索无结果时本批拒绝产出。产出为<b>候选线索</b>，仍须按 SKILL.md 第 4/9 节人工复核，不构成已核验的筛查结论。</p>
+        </div>
+
+        <div class="health-card" id="health-card">
+          <div class="hc-title">后端配置自检 <span class="hc-hint">GET /api/health</span></div>
+          <div class="hc-items" id="health-items"><span class="hc-loading">正在检测…</span></div>
+        </div>
+
+        <div class="run-grid">
+          <div class="panel run-form">
+            <div class="panel-h">启动参数</div>
+            <div class="form-row">
+              <label>资料截点 <small>日期 / 时间 / 时区</small></label>
+              <div class="inline-inputs">
+                <input type="date" id="r-date"><input type="time" id="r-time" value="18:00">
+                <select id="r-tz">
+                  <option value="Asia/Shanghai">Asia/Shanghai</option>
+                  <option value="UTC">UTC</option>
+                  <option value="America/New_York">America/New_York</option>
+                  <option value="America/Los_Angeles">America/Los_Angeles</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-row">
+              <label>覆盖范围 <small>留空 = 美国 50 州及 DC</small></label>
+              <input type="text" id="r-states" placeholder="如 TX, CA, NV（逗号分隔，可留空）">
+            </div>
+            <div class="form-row">
+              <label>行业批次</label>
+              <div class="checks">
+                <label class="cb"><input type="checkbox" value="P0" checked> P0 营养保健</label>
+                <label class="cb"><input type="checkbox" value="P1" checked> P1 受控环境</label>
+                <label class="cb"><input type="checkbox" value="P2" checked> P2 延伸工业</label>
+              </div>
+            </div>
+            <div class="form-row two">
+              <div><label>每批最多行数 <small>1–100</small></label><input type="number" id="r-max" value="40" min="1" max="100"></div>
+              <div><label>访问口令 <small>服务端 SCREEN_TOKEN</small></label><input type="password" id="r-token" placeholder="仅本次会话保存在浏览器"></div>
+            </div>
+            <div class="form-row">
+              <label>补充检索词 <small>可选，逗号分隔，最多 4 个</small></label>
+              <input type="text" id="r-terms" placeholder="如 集团名, 子公司名, cleanroom permit">
+            </div>
+            <div class="run-actions">
+              <button class="btn primary" id="r-start">开始筛查</button>
+              <button class="btn ghost" id="r-stop" disabled>停止</button>
+              <button class="btn ghost" id="r-clear">清空结果</button>
+            </div>
+          </div>
+
+          <div class="panel run-progress">
+            <div class="panel-h">批次进度与覆盖日志</div>
+            <div class="batch-track" id="batch-track"></div>
+            <div class="run-status" id="run-status">等待启动。</div>
+            <div class="stat-line" id="run-statline"></div>
+            <div class="log-head">覆盖日志 / 检索限制</div>
+            <div class="log-box" id="log-box"><div class="log-empty">尚无日志</div></div>
+            <div class="log-head">告警与合规提示</div>
+            <div class="warn-box" id="warn-box"><div class="log-empty">尚无告警</div></div>
+          </div>
+        </div>
+
+        <div class="result-bar" id="result-bar">
+          <div><b id="result-total">0</b><span>累计候选记录</span></div>
+          <div class="result-actions">
+            <button class="btn ghost sm" id="r-view">在台账查看器中查看</button>
+            <button class="btn ghost sm" id="r-csv">导出 28 列 CSV</button>
+            <button class="btn ghost sm" id="r-summary">导出筛查摘要</button>
+          </div>
+        </div>
+      </section>
+
+    </div>
+
+    <footer class="footer">
+      <span>us-construction-list · Skill 交付文件浏览器</span>
+      <span>静态托管于 Cloudflare Pages · 数据不出浏览器</span>
+    </footer>
+  </main>
+</div>
+
+<script src="assets/bundle.js"></script>
+<script src="assets/app.js"></script>
+<script src="assets/screen.js"></script>
+</body>
+</html>
