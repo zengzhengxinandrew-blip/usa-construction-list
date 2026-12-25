@@ -119,6 +119,7 @@
       token: $('#f-token').value,
       tiers: $$('.checks input:checked').map(function (x) { return x.value; }),
       states: states,
+      extraTerms: ($('#f-terms').value || '').split(/[,，;；]+/).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 4),
       maxRows: Math.min(Math.max(parseInt($('#f-max').value, 10) || 40, 1), 100),
       cutoff: localToday() + ' 18:00',
       timezone: 'Asia/Shanghai'
@@ -149,7 +150,7 @@
           headers: { 'Content-Type': 'application/json', 'x-screen-token': f.token },
           body: JSON.stringify({
             batch: t, cutoff: f.cutoff, timezone: f.timezone, states: f.states,
-            tiers: f.tiers, extraTerms: [], maxRows: f.maxRows
+            tiers: f.tiers, extraTerms: f.extraTerms, maxRows: f.maxRows
           })
         });
         var data = await res.json();

@@ -25,7 +25,7 @@
   <div class="health" id="health">
     <span class="dot"></span>
     <b id="health-text">正在检测后端…</b>
-    <span class="hint">密钥只保存在服务端，浏览器不下发</span>
+    <span class="hint">模型 / 搜索 API 密钥在 Cloudflare 后台配置，本页只需访问口令</span>
   </div>
 
   <section class="card">
@@ -50,6 +50,10 @@
       <div class="f full">
         <label>覆盖范围 <small>留空 = 美国 50 州及 DC</small></label>
         <input type="text" id="f-states" placeholder="如 TX, CA, NV（逗号分隔，可留空）">
+      </div>
+      <div class="f full">
+        <label>补充检索词 <small>可选，逗号分隔，最多 4 个</small></label>
+        <input type="text" id="f-terms" placeholder="如 集团名, 子公司名, cleanroom permit">
       </div>
     </div>
     <div class="actions">
