@@ -2,6 +2,8 @@
 
 Cloudflare Pages 项目，使用 **Advanced Mode**（根目录 `_worker.js` 接管全部请求，静态资源由 `env.ASSETS.fetch()` 回退）。前端是纯静态页面，密钥只存在于 Worker 的 `env` 中。
 
+**页面结构**：首页 `index.html` 是简化版单页（填口令 → 点「开始运行」→ 生成台账 → 下载 28 列 CSV / 筛查摘要），逻辑在 `assets/simple.js`，样式 `assets/simple.css`。原来的 7 视图「交付文件浏览器」完整保留在 `full.html`（点首页右上角「完整版说明」进入），继续用 `assets/{bundle,app,screen}.js` + `style.css`。
+
 ## 一、部署方式
 
 | 方式 | 命令 / 操作 | 备注 |
@@ -64,10 +66,10 @@ LLM 二选一：要么 `AI_API_KEY` + `AI_BASE_URL`（+ 可选 `AI_MODEL`），�
 ## 三、上线自检
 
 1. 打开 `https://<项目>.pages.dev/api/health`，应返回 JSON 且 `ready: true`。
-   - `tokenConfigured` / `llm` / `search` 任一为 false 时，前端「执行筛查」页会列出缺哪些配置。
+   - `tokenConfigured` / `llm` / `search` 任一为 false 时，首页顶部状态条会列出缺哪些配置。
    - 该端点不返回任何密钥值。
-2. 站点「执行筛查」页的「后端配置自检」卡片应显示绿色 ready。
-3. 填入 `SCREEN_TOKEN`，选择 P0 / P1 / P2 批次，点「开始筛查」。
+2. 首页顶部状态条应显示「后端就绪」。
+3. 填入 `SCREEN_TOKEN`，选择 P0 / P1 / P2 批次，点「开始运行」；跑完在第 3 区下载 CSV 与摘要。
 
 ### 常见错误码
 
