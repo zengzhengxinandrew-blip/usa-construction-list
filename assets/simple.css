@@ -15,6 +15,7 @@ button{cursor:pointer;border:1px solid var(--line);border-radius:6px;padding:9px
 button:disabled{opacity:.42;cursor:not-allowed}
 .primary{background:var(--green);border-color:var(--green);color:white;font-weight:600}
 .primary:hover:not(:disabled){background:#0c513e}
+.login-state{font-size:12px;color:var(--muted)}#login{border-color:var(--green);color:var(--green)}
 .stop-button{border-color:var(--red);color:var(--red);background:white;font-weight:600}
 .stop-button:hover:not(:disabled),.delete-button:hover:not(:disabled){background:#fcf0ef}
 .stop-button:disabled{border-color:var(--line);color:var(--muted)}

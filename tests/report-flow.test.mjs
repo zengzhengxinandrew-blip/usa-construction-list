@@ -64,7 +64,7 @@ test('poll transport retry reuses the original task ID without a second create',
     if(url.includes('health'))return health();const body=JSON.parse(opts.body);calls.push(body);
     if(calls.length===1)return Response.json({ok:true,pending:true,responseId:'resp_retry',retryAfterMs:1000});
     if(calls.length===2)throw new TypeError('temporary network failure');return api([sample()]);
-  });await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
+  });await h.ready();h.elements['f-token'].value='secret';h.elements.login.events.click();await h.ready();await h.ready();h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
   assert.equal(calls.length,3);assert.equal(calls.filter(c=>!c.responseId).length,1);assert.equal(calls[2].responseId,'resp_retry');assert.equal(h.app.state.complete,true);
 });
 test('polling the same pending ID does not repeatedly serialize the whole report',async()=>{
@@ -111,11 +111,20 @@ test('fresh browser automatically displays latest cloud report and enables downl
 });
 test('history stays behind the access password and loads after the field is entered',async()=>{
   let taskCalls=0;const snapshot=cloudSnapshot(),h=harness(async url=>{if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});taskCalls++;return url.includes('?')?cloudList(snapshot):Response.json({ok:true,snapshot});});
-  await h.ready();assert.equal(taskCalls,0);h.elements['f-token'].value='secret';h.elements['f-token'].events.change();await h.ready();await h.ready();assert.equal(h.app.state.rows.length,1);assert.equal(taskCalls,2);
+  await h.ready();assert.equal(taskCalls,0);h.elements['f-token'].value='secret';h.elements.login.events.click();await h.ready();await h.ready();assert.equal(h.app.state.rows.length,1);assert.equal(taskCalls,2);
 });
 test('historical files remain downloadable when model credentials are not ready',async()=>{
   const snapshot=cloudSnapshot(),h=harness(async url=>url.includes('health')?Response.json({ready:false,cloudHistory:true}):url.includes('?')?cloudList(snapshot):Response.json({ok:true,snapshot}),new Map([['us-simple-token','secret']]));await h.ready();await h.ready();
   assert.equal(h.elements.start.disabled,true);assert.equal(h.elements['dl-xlsx'].disabled,false);assert.equal(h.app.state.rows.length,1);
+});
+test('explicit login loads report without generation and logout clears only local display',async()=>{
+  const calls=[],snapshot=cloudSnapshot(),h=harness(async url=>{calls.push(url);return url.includes('health')?Response.json({ready:true,cloudHistory:true}):url.includes('?')?cloudList(snapshot):Response.json({ok:true,snapshot});});
+  await h.ready();assert.equal(h.elements.start.disabled,true);h.elements['f-token'].value='secret';await h.app.run(false);assert.equal(calls.some(u=>u.includes('screen')),false);
+  h.elements.login.events.click();await h.ready();await h.ready();assert.equal(h.elements.login.hidden,true);assert.equal(h.elements.logout.hidden,false);assert.equal(h.app.state.rows.length,1);assert.equal(h.elements.start.disabled,false);
+  h.elements.logout.events.click();assert.equal(h.app.state.rows.length,0);assert.equal(h.elements['f-token'].value,'');assert.equal(h.elements.start.disabled,true);assert.equal(h.storage.get('us-simple-token'),'');assert.equal(calls.some(u=>u.includes('/delete')),false);
+});
+test('wrong password never enables generate button or saves login',async()=>{
+  const h=harness(async url=>url.includes('health')?Response.json({ready:true,cloudHistory:true}):Response.json({error:'访问口令不正确'},{status:401}));await h.ready();h.elements['f-token'].value='wrong';h.elements.login.events.click();await h.ready();await h.ready();assert.equal(h.elements.start.disabled,true);assert.equal(h.elements.login.hidden,false);assert.equal(h.storage.get('us-simple-token'),'');assert.ok(h.elements.status.textContent.includes('登录失败'));
 });
 test('cloud generation creates a server task before submitting selected industries',async()=>{
   let snapshot=null;const calls=[],h=harness(async(url,opts)=>{
@@ -123,7 +132,7 @@ test('cloud generation creates a server task before submitting selected industri
     if(url==='api/tasks'){const cfg=JSON.parse(opts.body).config;snapshot={...cloudSnapshot(),config:cfg,reportDate:cfg.reportDate,rows:[],done:[],complete:false};return Response.json({ok:true,snapshot});}
     if(url.includes('screen')){const body=JSON.parse(opts.body);assert.equal(body.taskId,snapshot.taskId);snapshot={...snapshot,rows:[sample()],done:[{batch:'P0',rows:1}],complete:true};return api(snapshot.rows);}
     return Response.json({ok:true,snapshot});
-  });await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
+  });await h.ready();h.elements['f-token'].value='secret';h.elements.login.events.click();await h.ready();await h.ready();h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
   assert.ok(calls.indexOf('api/tasks')<calls.indexOf('api/screen'));assert.equal(h.app.state.complete,true);assert.equal(h.elements['dl-xlsx'].disabled,false);
 });
 test('date deletion is explicit, authenticated and loads the next remaining report',async()=>{
@@ -144,7 +153,7 @@ test('stop button stops the cloud task and keeps partial report downloadable',as
     if(url.includes('/stop')){snapshot={...snapshot,rows:[sample('P0','停止前已保存的项目')],jobs:{},stop:true};return Response.json({ok:true,snapshot});}
     if(url.includes('screen')){snapshot.jobs={P0:'resp_cloud_stop'};return Response.json({ok:true,pending:true,responseId:'resp_cloud_stop',retryAfterMs:1000});}
     return Response.json({ok:true,snapshot});
-  });await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;const running=h.app.run(false);await h.ready();await h.ready();
+  });await h.ready();h.elements['f-token'].value='secret';h.elements.login.events.click();await h.ready();await h.ready();h.checks[1].checked=false;h.checks[2].checked=false;const running=h.app.run(false);await h.ready();await h.ready();
   await h.elements.stop.events.click();await running;assert.ok(calls.some(url=>url.endsWith('/stop')));assert.equal(h.app.state.running,false);assert.equal(h.app.state.rows.length,1);assert.equal(h.elements['dl-xlsx'].disabled,false);assert.equal(h.elements.stop.hidden,false);
 });
 function api(rows=[]){return Response.json({ok:true,rows,coverage:{queries:['test'],sources:['https://example.com/Project']},warnings:[]});}

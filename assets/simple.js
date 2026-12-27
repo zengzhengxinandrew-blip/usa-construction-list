@@ -7,6 +7,7 @@
   var state={running:false,stop:false,active:'',rows:[],done:[],logs:[],warns:[],coverage:[],config:null,complete:false};
   var controllers={}, activeTasks=[], backendReady=false;
   var cloudHistory=false,historyBusy=false,historyDeleting=false,historyPage=0,historyTotal=0,preparing=false;
+  var loggedIn=false;
   var tableKey='', summaryKey='', searchRows=null, searchIndex=[];
   var previewData=window.REPORT_PREVIEW || null;
   var SKILL_STORE='us-skill-draft-v1';
@@ -68,17 +69,18 @@
   async function refreshHistory(loadLatest){
     if(previewData||historyBusy)return;
     if(!cloudHistory){historyNote('云端任务记录尚未启用，请检查网站部署。');return;}
-    if(!$('#f-token').value.trim()){historyNote('输入访问口令后，点击“读取云端记录”。');return;}
+    if(!$('#f-token').value.trim()){historyNote('输入访问口令后，点击“登录”。');return;}
     var from=$('#history-from').value,to=$('#history-to').value;
     if(from&&to&&from>to){historyNote('开始日期不能晚于结束日期。',true);return;}
     historyBusy=true;$('#history-refresh').disabled=true;
     try{
       var data=await taskRequest('?page='+historyPage+'&from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to));
+      loggedIn=true;try{sessionStorage.setItem(TOKEN,$('#f-token').value.trim());}catch(e){}
       if(historyPage&&historyPage*10>=data.total){historyPage=0;data=await taskRequest('?page=0&from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to));}
       if(loadLatest&&!state.running&&!state.cancelling&&!preparing){var latest=await taskRequest('/latest');if(!state.running&&!state.cancelling&&!preparing){if(latest.snapshot||!state.config||state.taskId)applySnapshot(latest.snapshot);if(latest.snapshot)loadedStatus();}}
       renderHistory(data);historyNote(data.total?'按报表日期筛选，共 '+data.total+' 个任务。':'该日期范围暂无任务；确认生成后会自动保存到云端。');
-    }catch(e){historyNote(e.message,true);}
-    finally{historyBusy=false;$('#history-refresh').disabled=false;$('#history-prev').disabled=!historyPage;$('#history-next').disabled=(historyPage+1)*10>=historyTotal;}
+    }catch(e){if(e.httpStatus===401){loggedIn=false;try{sessionStorage.setItem(TOKEN,'');}catch(ignore){}}historyNote(e.message,true);if(!loggedIn)status('登录失败：'+e.message,'err');}
+    finally{historyBusy=false;$('#history-refresh').disabled=false;$('#history-prev').disabled=!historyPage;$('#history-next').disabled=(historyPage+1)*10>=historyTotal;render();}
   }
   async function historyAction(action,id){
     if(previewData)return;
@@ -183,7 +185,10 @@
     $('#count').textContent=state.rows.length;
     $('#result-note').textContent='条记录 · '+(state.running?'生成中':state.config?(state.complete?'所选批次完成':'部分结果 / 未完成'):'确认后生成');
     $$('.downloads button').forEach(function(b){b.disabled=state.running||!state.config;});
-    $('#start').disabled=state.running||state.cancelling||preparing||historyDeleting||!backendReady;
+    $('#start').disabled=state.running||state.cancelling||preparing||historyDeleting||!backendReady||cloudHistory&&!loggedIn;
+    $('#login').hidden=loggedIn;$('#login').disabled=historyBusy||preparing||state.running;$('#login').textContent=historyBusy?'登录中…':'登录';
+    $('#logout').hidden=!loggedIn;$('#logout').disabled=state.running||state.cancelling||historyBusy||historyDeleting||preparing;
+    $('#login-state').textContent=loggedIn?'已登录 · 云端记录已连接':'登录后查看云端报表';
     var hasJobs=Object.keys(state.jobs||{}).length>0||state.stopPending||cloudHistory&&state.taskId&&!state.complete&&!state.stop;
     $('#stop').disabled=!!previewData||state.cancelling||(!state.running&&!hasJobs);$('#stop').textContent=state.cancelling?'停止中…':'停止生成';
     $('#clear').disabled=state.running||state.cancelling||preparing||historyDeleting;
@@ -193,6 +198,7 @@
     $('#history-delete').disabled=state.running||state.cancelling||preparing||historyDeleting||!cloudHistory||!($('#history-from').value||$('#history-to').value);
     $$('#history-list [data-task-action]').forEach(function(b){b.disabled=(state.running||state.cancelling||preparing||historyDeleting)&&b.dataset.taskAction!=='download';});
     $$('.form input').forEach(function(i){i.disabled=state.running;});
+    $('#f-token').disabled=state.running||loggedIn;
     ['f-timezone','f-skill','f-concurrency','use-now','save-skill','reset-skill'].forEach(function(id){$('#'+id).disabled=state.running;});
     $('#logbox').innerHTML=state.logs.concat(state.warns.map(function(w){return '[告警] '+w;})).map(function(l){return '<div>'+esc(l)+'</div>';}).join('')||'<div class="empty">尚无日志</div>';
     if(state.running&&!state.stop&&Object.keys(controllers).length)status('正在生成 '+Object.keys(controllers).join('、')+'，已完成 '+state.done.filter(function(d){return !d.error;}).length+'/'+selected.length+' 个行业…','warn');
@@ -257,6 +263,7 @@
   }
   async function run(resume){
     if(state.running||state.cancelling||preparing||historyDeleting||!backendReady||previewData)return;
+    if(cloudHistory&&!loggedIn){status('请先点击“登录”，再确认生成报表。','err');return;}
     var token,cfg;
     try{
       if(resume){if(!state.config||state.complete)return;token=$('#f-token').value.trim();if(!token)throw new Error('请填写访问口令。');var parallel=Number($('#f-concurrency').value||2);if(![1,2,3].includes(parallel))throw new Error('并行行业数须为 1、2 或 3。');cfg=Object.assign({},state.config,{concurrency:parallel});state.config=cfg;}
@@ -415,7 +422,14 @@
   ['table-tier','table-status'].forEach(function(id){$('#'+id).addEventListener('change',renderTable);});
   $('#table-reset').addEventListener('click',function(){resetFilters();renderTable();});
   $('#history-refresh').addEventListener('click',function(){refreshHistory(true);});
-  $('#f-token').addEventListener('change',function(){if(cloudHistory)refreshHistory(true);});
+  $('#login').addEventListener('click',function(){refreshHistory(true);});
+  $('#f-token').addEventListener('keydown',function(e){if(e.key==='Enter'){e.preventDefault();refreshHistory(true);}});
+  $('#logout').addEventListener('click',function(){
+    if(state.running||state.cancelling||historyBusy||historyDeleting||preparing)return;
+    loggedIn=false;$('#f-token').value='';applySnapshot(null);historyTotal=0;historyPage=0;renderHistory({tasks:[],total:0,canUndo:false});
+    try{sessionStorage.setItem(TOKEN,'');}catch(e){}
+    render();historyNote('已退出，输入访问口令后点击“登录”。');status('已退出登录，云端任务与报表仍保留。');
+  });
   ['history-from','history-to'].forEach(function(id){$('#'+id).addEventListener('change',function(){historyPage=0;render();refreshHistory(false);});});
   $('#history-reset').addEventListener('click',function(){$('#history-from').value='';$('#history-to').value='';historyPage=0;render();refreshHistory(false);});
   $('#history-prev').addEventListener('click',function(){if(historyPage){historyPage--;refreshHistory(false);}});

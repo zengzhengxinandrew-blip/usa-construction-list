@@ -19,6 +19,9 @@
     <div class="form">
       <div class="run-line">
         <label class="token-field" for="f-token"><span>访问口令</span><input type="password" id="f-token" autocomplete="off" placeholder="输入口令"></label>
+        <button id="login" type="button">登录</button>
+        <span id="login-state" class="login-state" role="status">登录后查看云端报表</span>
+        <button class="quiet" id="logout" type="button" hidden>退出登录</button>
         <button class="primary" id="start" disabled>确认生成报表</button>
         <button class="stop-button" id="stop" disabled>停止生成</button>
         <button class="quiet" id="resume" hidden disabled>继续未完成批次</button>
@@ -72,7 +75,7 @@
       <label><span class="sr-only">任务开始日期</span><input type="date" id="history-from"></label><span>至</span><label><span class="sr-only">任务结束日期</span><input type="date" id="history-to"></label>
       <button class="quiet" id="history-reset">全部日期</button><button class="delete-button" id="history-delete" disabled>删除此日期范围</button><button class="quiet" id="history-undo" hidden>撤销最近删除</button>
     </div>
-    <div id="history-note" class="history-note" role="status" aria-live="polite">输入访问口令后，可读取云端历史报表。</div>
+    <div id="history-note" class="history-note" role="status" aria-live="polite">输入访问口令并登录后，可查看云端历史报表。</div>
     <div class="history-list" id="history-list"></div>
     <div class="history-footer"><span>运行中的任务请先停止 · 删除后 7 天内可撤销</span><div><button class="quiet" id="history-prev" disabled>上一页</button><span id="history-page">1 / 1</span><button class="quiet" id="history-next" disabled>下一页</button></div></div>
   </section>
