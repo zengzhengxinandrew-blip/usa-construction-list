@@ -20,8 +20,8 @@
       <div class="run-line">
         <label class="token-field" for="f-token"><span>访问口令</span><input type="password" id="f-token" autocomplete="off" placeholder="输入口令"></label>
         <button class="primary" id="start" disabled>确认生成报表</button>
+        <button class="stop-button" id="stop" disabled>停止生成</button>
         <button class="quiet" id="resume" hidden disabled>继续未完成批次</button>
-        <button class="quiet" id="stop" hidden disabled>停止</button>
         <div class="health" id="health"><span class="dot" aria-hidden="true"></span><span id="health-text">正在连接…</span></div>
       </div>
       <div class="report-time">
@@ -58,6 +58,17 @@
   </section>
 
   <div class="status-line"><div class="status" id="status" role="status" aria-live="polite">确认生成后，报表将显示在下方。</div><button class="quiet" id="copy-error" hidden>复制错误信息</button></div>
+  <section class="task-history" aria-label="云端任务记录">
+    <div class="history-heading"><div><h2>任务记录 <span id="history-count">0</span></h2><p>云端保存 · 跨设备查看 · 默认显示最近一次生成的报表</p></div><button id="history-refresh">读取云端记录</button></div>
+    <div class="history-filters">
+      <span>报表日期</span>
+      <label><span class="sr-only">任务开始日期</span><input type="date" id="history-from"></label><span>至</span><label><span class="sr-only">任务结束日期</span><input type="date" id="history-to"></label>
+      <button class="quiet" id="history-reset">全部日期</button><button class="delete-button" id="history-delete" disabled>删除此日期范围</button><button class="quiet" id="history-undo" hidden>撤销最近删除</button>
+    </div>
+    <div id="history-note" class="history-note" role="status" aria-live="polite">输入访问口令后，可读取云端历史报表。</div>
+    <div class="history-list" id="history-list"></div>
+    <div class="history-footer"><span>运行中的任务请先停止 · 删除后 7 天内可撤销</span><div><button class="quiet" id="history-prev" disabled>上一页</button><span id="history-page">1 / 1</span><button class="quiet" id="history-next" disabled>下一页</button></div></div>
+  </section>
   <section class="report" aria-label="在线报表">
     <div class="report-heading">
       <div class="report-title"><span class="sheet-mark" aria-hidden="true">▦</span><div><h2>美国全量筛查</h2><p id="report-meta">28 列完整台账</p></div></div>
@@ -67,7 +78,7 @@
           <button id="dl-csv" disabled>下载 CSV</button>
           <button id="dl-zip" disabled>下载 ZIP 归档</button>
           <button id="dl-summary" disabled>下载筛查摘要</button>
-          <button class="clear-result" id="clear">清空结果</button>
+          <button class="clear-result" id="clear">清空当前显示</button>
         </div></details>
       </div>
     </div>

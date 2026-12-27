@@ -7,9 +7,9 @@ if(path.dirname(out)!==root||path.basename(out)!=='dist')throw new Error('Unsafe
 await rm(out,{recursive:true,force:true});
 await mkdir(out,{recursive:true});
 // Workers runs the root entrypoint; never expose the Pages entrypoint as an asset.
-await writeFile(path.join(out,'.assetsignore'),'_worker.js\n');
+await writeFile(path.join(out,'.assetsignore'),'_worker.js\ntask-store.js\n');
 // Only this allowlist is published. Tests, tooling and local credentials stay out.
-for(const file of ['index.html','full.html','_worker.js','_headers','assets','data','sample'])
+for(const file of ['index.html','full.html','_worker.js','task-store.js','_headers','assets','data','sample'])
   await cp(path.join(root,file),path.join(out,file),{recursive:true});
 const spec=JSON.parse(await readFile(path.join(root,'data/spec.json'),'utf8'));
 const skill=await readFile(path.join(root,'data/SKILL.md'),'utf8');

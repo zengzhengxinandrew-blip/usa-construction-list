@@ -1,3 +1,4 @@
+import {TaskStore} from './task-store.js';
 /* OpenAI Responses + hosted web_search, background polling and cancellation.
    Required Secrets: SCREEN_TOKEN, OPENAI_API_KEY. No third-party search key.
    Variables: OPENAI_MODEL, AI_MAX_ROWS, OPENAI_MAX_TOOL_CALLS, OPENAI_MAX_OUTPUT_TOKENS.
@@ -30,7 +31,7 @@ const TIER_TERMS = {
 const SECURITY_HEADERS={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'strict-origin-when-cross-origin','Permissions-Policy':'geolocation=(), microphone=(), camera=()'};
 const US_STATES=new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' '));
 const API='https://api.openai.com/v1/responses';
-const APP_VERSION='20261227-openai-reports-5-parallel';
+const APP_VERSION='20261227-openai-reports-6-cloud-tasks';
 function json(body,status=200){return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...SECURITY_HEADERS}});}
 function today(){return new Date().toISOString().slice(0,10);}
 function limit(value,fallback,min,max){const n=Number(value);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
@@ -185,8 +186,7 @@ async function rateLimit(env){
   const key='screen:'+today(),cur=Number(await env.SCREEN_KV.get(key)||0),cap=limit(env.SCREEN_DAILY_LIMIT,60,1,100000);
   if(cur>=cap)return {ok:false};await env.SCREEN_KV.put(key,String(cur+1),{expirationTtl:90000});return {ok:true,left:cap-cur-1};
 }
-async function readBody(request){
-  const max=250000;
+async function readBody(request,max=250000){
   if(Number(request.headers.get('content-length'))>max)throw Object.assign(new Error('请求内容过长'),{httpStatus:413});
   const reader=request.body?.getReader();if(!reader)return '';
   const chunks=[];let size=0;
@@ -263,12 +263,25 @@ async function handleScreen(request,env){
     usage:response.usage?{input_tokens:response.usage.input_tokens,output_tokens:response.usage.output_tokens,total_tokens:response.usage.total_tokens}:null
   });
 }
-function handleHealth(env){const key=!!String(env.OPENAI_API_KEY||'').trim();return json({version:APP_VERSION,ready:!!env.SCREEN_TOKEN&&key,tokenConfigured:!!env.SCREEN_TOKEN,llm:key?'openai-responses':'none',search:key?'openai-web-search':'none',model:model(env),maxRows:rowLimit(env),rateLimit:!!env.SCREEN_KV,background:true});}
+function handleHealth(env){const key=!!String(env.OPENAI_API_KEY||'').trim();return json({version:APP_VERSION,ready:!!env.SCREEN_TOKEN&&key,tokenConfigured:!!env.SCREEN_TOKEN,llm:key?'openai-responses':'none',search:key?'openai-web-search':'none',model:model(env),maxRows:rowLimit(env),rateLimit:!!env.SCREEN_KV,background:true,cloudHistory:!!env.TASK_HISTORY});}
+function failure(e,env){return json({error:e.name==='TimeoutError'?'OpenAI 请求超时；若已有任务编号，可继续查询原任务。':safeDiagnostic(e.message,env,1000)||'服务执行失败',...(e.diagnostics?{diagnostics:e.diagnostics}:{}),...(e.restartRequired?{restartRequired:true}:{})},e.httpStatus||502);}
+export class ReportTaskStore extends TaskStore {constructor(ctx,env){super(ctx,env,{screen:handleScreen,json,readBody,failure});}}
 export default {async fetch(request,env={}){
   const url=new URL(request.url);
   if(url.pathname==='/api/health'&&request.method==='GET')return handleHealth(env);
+  if(url.pathname==='/api/tasks'||url.pathname.startsWith('/api/tasks/')){
+    if(!env.SCREEN_TOKEN||!safeEqual(request.headers.get('x-screen-token')||'',env.SCREEN_TOKEN))return json({error:'访问口令不正确'},401);
+    if(!env.TASK_HISTORY)return json({error:'云端任务记录尚未配置。'},503);
+    return env.TASK_HISTORY.get(env.TASK_HISTORY.idFromName('reports')).fetch(new Request('https://tasks.internal'+url.pathname.slice(4)+url.search,request));
+  }
   if(url.pathname==='/api/screen'&&request.method==='POST'){
-    try{return await handleScreen(request,env);}catch(e){return json({error:e.name==='TimeoutError'?'OpenAI 请求超时；若已有任务编号，可继续查询原任务。':safeDiagnostic(e.message,env,1000)||'服务执行失败',...(e.diagnostics?{diagnostics:e.diagnostics}:{}),...(e.restartRequired?{restartRequired:true}:{})},e.httpStatus||502);}
+    try{
+      if(env.TASK_HISTORY&&safeEqual(request.headers.get('x-screen-token')||'',env.SCREEN_TOKEN)){
+        const body=JSON.parse(await readBody(request.clone()));
+        if(body?.taskId)return env.TASK_HISTORY.get(env.TASK_HISTORY.idFromName('reports')).fetch(new Request('https://tasks.internal/screen',request));
+      }
+      return await handleScreen(request,env);
+    }catch(e){return failure(e,env);}
   }
   if(url.pathname.startsWith('/api/'))return json({error:'Not found'},404);
   if(env.ASSETS){const res=await env.ASSETS.fetch(request),copy=new Response(res.body,res);for(const [key,value]of Object.entries(SECURITY_HEADERS))copy.headers.set(key,value);return copy;}

@@ -4,6 +4,8 @@
   "main": "_worker.js",
   "compatibility_date": "2026-12-27",
   "keep_vars": true,
+  "durable_objects": {"bindings":[{"name":"TASK_HISTORY","class_name":"ReportTaskStore"}]},
+  "migrations": [{"tag":"v1-report-tasks","new_sqlite_classes":["ReportTaskStore"]}],
   "build": {
     "command": "npm run build"
   },

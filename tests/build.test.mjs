@@ -17,7 +17,7 @@ test('build clears stale output and references immutable content-addressed JS an
     }
     assert.equal(/(?:src|href)="assets\//.test(html),false);
   }
-  assert.equal(readFileSync(path.join(root,'dist','.assetsignore'),'utf8').trim(),'_worker.js');
+  assert.equal(readFileSync(path.join(root,'dist','.assetsignore'),'utf8').trim(),'_worker.js\ntask-store.js');
   assert.equal(existsSync(path.join(root,'dist','.dev.vars')),false);
   assert.deepEqual(JSON.parse(readFileSync(path.join(root,'wrangler.jsonc'))).assets.run_worker_first,['/api/*']);
 });

@@ -84,6 +84,57 @@ test('local latency comparison uses the same three simulated upstream tasks',asy
   const serial=await measure(1),parallel=await measure(2);t.diagnostic(JSON.stringify({simulatedTaskMs:100,serialMs:Math.round(serial),parallelMs:Math.round(parallel),reductionPercent:Math.round((1-parallel/serial)*100)}));
 });
 const health=()=>Response.json({ready:true,llm:'test',search:'test'});
+const cloudSnapshot=()=>({taskId:'00000000-0000-4000-8000-000000000001',config:{tiers:['P0'],states:[],extraTerms:[],maxRows:40,concurrency:2,skillInstructions:'云端历史说明',cutoff:'2026-12-01T00:00:00.000Z',cutoffZone:'UTC',reportDate:'2026-12-01',reportTime:'00:00'},rows:[sample('P0','历史云端项目')],done:[{batch:'P0',rows:1}],jobs:{},logs:[],warns:[],coverage:[],complete:true,startedAt:'2026-12-01T00:00:00Z',reportDate:'2026-12-01',reportTime:'00:00',cutoff:'2026-12-01 00:00 UTC'});
+const cloudList=s=>Response.json({ok:true,tasks:s?[{id:s.taskId,report_date:s.reportDate,created_at:s.startedAt,status:s.complete?'completed':'pending',row_count:s.rows.length,tiers:'P0'}]:[],total:s?1:0,canUndo:false});
+test('stop button stays beside confirmation and is disabled before any run',async()=>{
+  const h=harness(async()=>health());await h.ready();assert.equal(h.elements.stop.hidden,false);assert.equal(h.elements.stop.disabled,true);assert.equal(h.elements.stop.textContent,'停止生成');
+  assert.ok(read('index.html').indexOf('id="stop"')<read('index.html').indexOf('id="resume"'));
+});
+test('fresh browser automatically displays latest cloud report and enables download without generation',async()=>{
+  const snapshot=cloudSnapshot(),calls=[],h=harness(async url=>{
+    calls.push(url);if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});if(url.includes('?'))return cloudList(snapshot);return Response.json({ok:true,snapshot});
+  },new Map([['us-simple-token','secret']]));await h.ready();await h.ready();
+  assert.equal(h.app.state.rows[0]['美国主体或项目'],'历史云端项目');assert.equal(h.elements['dl-xlsx'].disabled,false);assert.equal(h.elements['f-date'].value,'2026-12-01');assert.equal(calls.some(u=>u.includes('screen')),false);
+  assert.ok(h.elements['history-list'].innerHTML.includes('下载 Excel'));assert.ok(h.context.ReportFiles.file('xlsx',h.app.state.rows,h.app.state).data.length>0);
+});
+test('history stays behind the access password and loads after the field is entered',async()=>{
+  let taskCalls=0;const snapshot=cloudSnapshot(),h=harness(async url=>{if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});taskCalls++;return url.includes('?')?cloudList(snapshot):Response.json({ok:true,snapshot});});
+  await h.ready();assert.equal(taskCalls,0);h.elements['f-token'].value='secret';h.elements['f-token'].events.change();await h.ready();await h.ready();assert.equal(h.app.state.rows.length,1);assert.equal(taskCalls,2);
+});
+test('historical files remain downloadable when model credentials are not ready',async()=>{
+  const snapshot=cloudSnapshot(),h=harness(async url=>url.includes('health')?Response.json({ready:false,cloudHistory:true}):url.includes('?')?cloudList(snapshot):Response.json({ok:true,snapshot}),new Map([['us-simple-token','secret']]));await h.ready();await h.ready();
+  assert.equal(h.elements.start.disabled,true);assert.equal(h.elements['dl-xlsx'].disabled,false);assert.equal(h.app.state.rows.length,1);
+});
+test('cloud generation creates a server task before submitting selected industries',async()=>{
+  let snapshot=null;const calls=[],h=harness(async(url,opts)=>{
+    calls.push(url);if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});if(url.includes('?'))return cloudList(snapshot);
+    if(url==='api/tasks'){const cfg=JSON.parse(opts.body).config;snapshot={...cloudSnapshot(),config:cfg,reportDate:cfg.reportDate,rows:[],done:[],complete:false};return Response.json({ok:true,snapshot});}
+    if(url.includes('screen')){const body=JSON.parse(opts.body);assert.equal(body.taskId,snapshot.taskId);snapshot={...snapshot,rows:[sample()],done:[{batch:'P0',rows:1}],complete:true};return api(snapshot.rows);}
+    return Response.json({ok:true,snapshot});
+  });await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
+  assert.ok(calls.indexOf('api/tasks')<calls.indexOf('api/screen'));assert.equal(h.app.state.complete,true);assert.equal(h.elements['dl-xlsx'].disabled,false);
+});
+test('date deletion is explicit, authenticated and loads the next remaining report',async()=>{
+  let snapshot=cloudSnapshot(),removed=false,deletion;const h=harness(async(url,opts)=>{
+    if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});assert.equal(opts.headers['x-screen-token'],'secret');
+    if(url.includes('/delete')){deletion=JSON.parse(opts.body);removed=true;return Response.json({ok:true,deleted:1,blocked:0});}
+    if(url.includes('?'))return cloudList(removed?null:snapshot);return Response.json({ok:true,snapshot:removed?null:snapshot});
+  },new Map([['us-simple-token','secret']]));await h.ready();await h.ready();h.context.confirm=()=>true;h.elements['history-from'].value='2026-12-01';h.elements['history-to'].value='2026-12-01';await h.elements['history-delete'].events.click();
+  assert.deepEqual(deletion,{from:'2026-12-01',to:'2026-12-01'});assert.equal(h.app.state.config,null);assert.equal(h.elements['dl-xlsx'].disabled,true);assert.ok(h.elements['history-note'].textContent.includes('已删除 1'));
+});
+test('declining date deletion does not call the cloud mutation endpoint',async()=>{
+  const calls=[],h=harness(async url=>{calls.push(url);return Response.json({ready:true,cloudHistory:true});});await h.ready();h.elements['f-token'].value='secret';h.elements['history-from'].value='2026-12-01';h.context.confirm=()=>false;await h.elements['history-delete'].events.click();assert.equal(calls.some(u=>u.includes('/delete')),false);
+});
+test('stop button stops the cloud task and keeps partial report downloadable',async()=>{
+  let snapshot=null;const calls=[],h=harness(async(url,opts)=>{
+    calls.push(url);if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});if(url.includes('?'))return cloudList(snapshot);
+    if(url==='api/tasks'){snapshot={...cloudSnapshot(),config:JSON.parse(opts.body).config,rows:[],done:[],complete:false};return Response.json({ok:true,snapshot});}
+    if(url.includes('/stop')){snapshot={...snapshot,rows:[sample('P0','停止前已保存的项目')],jobs:{},stop:true};return Response.json({ok:true,snapshot});}
+    if(url.includes('screen')){snapshot.jobs={P0:'resp_cloud_stop'};return Response.json({ok:true,pending:true,responseId:'resp_cloud_stop',retryAfterMs:1000});}
+    return Response.json({ok:true,snapshot});
+  });await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;const running=h.app.run(false);await h.ready();await h.ready();
+  await h.elements.stop.events.click();await running;assert.ok(calls.some(url=>url.endsWith('/stop')));assert.equal(h.app.state.running,false);assert.equal(h.app.state.rows.length,1);assert.equal(h.elements['dl-xlsx'].disabled,false);assert.equal(h.elements.stop.hidden,false);
+});
 function api(rows=[]){return Response.json({ok:true,rows,coverage:{queries:['test'],sources:['https://example.com/Project']},warnings:[]});}
 test('confirmed run executes every selected batch and exports four formats',async()=>{
   let calls=[];const h=harness(async(url,opts)=>url.includes('health')?health():(calls.push(JSON.parse(opts.body)),api([sample(JSON.parse(opts.body).batch)])));

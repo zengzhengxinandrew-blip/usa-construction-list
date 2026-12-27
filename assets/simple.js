@@ -6,6 +6,7 @@
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
   var state={running:false,stop:false,active:'',rows:[],done:[],logs:[],warns:[],coverage:[],config:null,complete:false};
   var controllers={}, activeTasks=[], backendReady=false;
+  var cloudHistory=false,historyBusy=false,historyPage=0,historyTotal=0,preparing=false;
   var tableKey='', summaryKey='', searchRows=null, searchIndex=[];
   var previewData=window.REPORT_PREVIEW || null;
   var SKILL_STORE='us-skill-draft-v1';
@@ -33,6 +34,65 @@
     $('#skill-state').textContent=text===(window.SKILL_MD||'')?'默认说明':'已载入本机说明';
   }
   function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
+  function historyNote(text,error){$('#history-note').textContent=text;$('#history-note').className='history-note'+(error?' err':'');}
+  async function taskRequest(path,body){
+    var token=$('#f-token').value.trim();if(!token)throw new Error('请先填写访问口令，再读取云端记录。');
+    var res=await fetch('api/tasks'+path,{method:body?'POST':'GET',headers:{'x-screen-token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(path.endsWith('/stop')?75000:30000)});
+    var data;try{data=await res.json();}catch(e){throw new Error('云端任务接口返回异常（HTTP '+res.status+'）。');}
+    if(!res.ok||!data.ok)throw Object.assign(new Error(data.error||'云端任务操作失败'),{httpStatus:res.status});return data;
+  }
+  function applySnapshot(snapshot){
+    Object.keys(state).forEach(function(k){delete state[k];});
+    Object.assign(state,{running:false,stop:false,active:'',rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,cancelling:false},snapshot||{},{running:false,cancelling:false,active:''});
+    tableKey='';summaryKey='';searchRows=null;resetFilters();
+    if(state.config){
+      $('#f-date').value=state.config.reportDate;$('#f-time').value=state.config.reportTime||'00:00';$('#f-timezone').value=state.config.cutoffZone||'local';$('#f-skill').value=state.config.skillInstructions||window.SKILL_MD||'';$('#f-concurrency').value=String(state.config.concurrency||2);$('#skill-state').textContent='此任务使用的说明';
+      $('#f-states').value=(state.config.states||[]).join(', ');$('#f-terms').value=(state.config.extraTerms||[]).join(', ');$('#f-max').value=String(state.config.maxRows||40);$$('.checks input').forEach(function(c){c.checked=state.config.tiers.includes(c.value);});
+    }
+    save();render();
+  }
+  function loadedStatus(){
+    if(state.lastError){status('该任务生成失败：'+state.lastError,'err');$('#run-details').open=true;}
+    else status('已载入 '+(state.reportDate||'最近一次')+' 报表，共 '+state.rows.length+' 条记录，可直接下载。',state.complete?'ok':'warn');
+  }
+  function renderHistory(data){
+    historyTotal=data.total||0;$('#history-count').textContent=historyTotal;
+    var names={completed:'已完成',running:'执行中',pending:'待继续 / 取回',failed:'失败',stopped:'已停止'};
+    $('#history-list').innerHTML=data.tasks.length?'<table class="history-table"><thead><tr><th scope="col">报表日期 / 创建时间</th><th scope="col">行业</th><th scope="col">状态</th><th scope="col">记录数</th><th scope="col">操作</th></tr></thead><tbody>'+data.tasks.map(function(t){
+      var disabled=state.running||state.cancelling||preparing;
+      return '<tr'+(t.id===state.taskId?' class="selected"':'')+'><td>'+esc(t.report_date)+'<small>'+esc(new Date(t.created_at).toLocaleString('zh-CN',{hour12:false}))+'</small></td><td>'+esc(t.tiers)+'</td><td><span class="history-status '+esc(t.status)+'">'+esc(names[t.status]||'待继续')+'</span></td><td>'+t.row_count+'</td><td>'+['view','download','delete'].map(function(action){return '<button class="'+(action==='delete'?'quiet delete-button':'quiet')+'" data-task-action="'+action+'" data-task-id="'+esc(t.id)+'"'+(disabled&&action!=='download'?' disabled':'')+'>'+({view:'查看',download:'下载 Excel',delete:'删除'}[action])+'</button>';}).join('')+'</td></tr>';
+    }).join('')+'</tbody></table>':'';
+    $('#history-page').textContent=(historyPage+1)+' / '+Math.max(1,Math.ceil(historyTotal/10));$('#history-prev').disabled=historyBusy||!historyPage;$('#history-next').disabled=historyBusy||(historyPage+1)*10>=historyTotal;$('#history-undo').hidden=!data.canUndo;
+  }
+  async function refreshHistory(loadLatest){
+    if(previewData||historyBusy)return;
+    if(!cloudHistory){historyNote('云端任务记录尚未启用，请检查网站部署。');return;}
+    if(!$('#f-token').value.trim()){historyNote('输入访问口令后，点击“读取云端记录”。');return;}
+    var from=$('#history-from').value,to=$('#history-to').value;
+    if(from&&to&&from>to){historyNote('开始日期不能晚于结束日期。',true);return;}
+    historyBusy=true;$('#history-refresh').disabled=true;
+    try{
+      var data=await taskRequest('?page='+historyPage+'&from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to));
+      if(historyPage&&historyPage*10>=data.total){historyPage=0;data=await taskRequest('?page=0&from='+encodeURIComponent(from)+'&to='+encodeURIComponent(to));}
+      if(loadLatest&&!state.running&&!state.cancelling&&!preparing){var latest=await taskRequest('/latest');if(!state.running&&!state.cancelling&&!preparing){if(latest.snapshot||!state.config||state.taskId)applySnapshot(latest.snapshot);if(latest.snapshot)loadedStatus();}}
+      renderHistory(data);historyNote(data.total?'按报表日期筛选，共 '+data.total+' 个任务。':'该日期范围暂无任务；确认生成后会自动保存到云端。');
+    }catch(e){historyNote(e.message,true);}
+    finally{historyBusy=false;$('#history-refresh').disabled=false;$('#history-prev').disabled=!historyPage;$('#history-next').disabled=(historyPage+1)*10>=historyTotal;}
+  }
+  async function historyAction(action,id){
+    if(previewData)return;
+    if((state.running||state.cancelling||preparing)&&action!=='download')return;
+    try{
+      if(action==='delete'){
+        if(!window.confirm('删除这条云端任务记录？删除后 7 天内可以撤销。'))return;
+        var removed=await taskRequest('/delete',{ids:[id]});await refreshHistory(id===state.taskId&&!!removed.deleted);historyNote('已删除 '+removed.deleted+' 个任务。'+(removed.blocked?'仍有后台任务，请先查看并停止后再删除。':''));return;
+      }
+      var data=await taskRequest('/'+id);
+      if(action==='download'){R.download(R.file('xlsx',data.snapshot.rows,data.snapshot));historyNote('已发起此任务 Excel 下载。');return;}
+      if(state.running||state.cancelling||preparing)return;
+      applySnapshot(data.snapshot);await refreshHistory(false);loadedStatus();
+    }catch(e){historyNote(e.message,true);}
+  }
   function status(text,kind){$('#status').textContent=text;$('#status').className='status'+(kind?' '+kind:'');$('#copy-error').hidden=kind!=='err';$('#copy-error').textContent='复制错误信息';}
   function save(){
     try{sessionStorage.setItem(STORE,JSON.stringify(state));}
@@ -115,13 +175,15 @@
     $('#count').textContent=state.rows.length;
     $('#result-note').textContent='条记录 · '+(state.running?'生成中':state.config?(state.complete?'所选批次完成':'部分结果 / 未完成'):'确认后生成');
     $$('.downloads button').forEach(function(b){b.disabled=state.running||!state.config;});
-    $('#start').disabled=state.running||state.cancelling||!backendReady;
-    var hasJobs=Object.keys(state.jobs||{}).length>0;
-    $('#stop').disabled=state.cancelling||(!state.running&&!hasJobs);
-    $('#clear').disabled=state.running||state.cancelling;
-    $('#resume').disabled=state.running||state.cancelling||!backendReady||!state.config||state.complete;
+    $('#start').disabled=state.running||state.cancelling||preparing||!backendReady;
+    var hasJobs=Object.keys(state.jobs||{}).length>0||cloudHistory&&state.taskId&&!state.complete;
+    $('#stop').disabled=!!previewData||state.cancelling||(!state.running&&!hasJobs);$('#stop').textContent=state.cancelling?'停止中…':'停止生成';
+    $('#clear').disabled=state.running||state.cancelling||preparing;
+    $('#resume').disabled=state.running||state.cancelling||preparing||!backendReady||!state.config||state.complete;
     $('#resume').hidden=state.running||!state.config||state.complete||!!previewData;
-    $('#stop').hidden=(!state.running&&!hasJobs)||!!previewData;
+    $('#stop').hidden=false;
+    $('#history-delete').disabled=state.running||state.cancelling||preparing||!cloudHistory||!($('#history-from').value||$('#history-to').value);
+    $$('#history-list [data-task-action]').forEach(function(b){b.disabled=(state.running||state.cancelling||preparing)&&b.dataset.taskAction!=='download';});
     $$('.form input').forEach(function(i){i.disabled=state.running;});
     ['f-timezone','f-skill','f-concurrency','use-now','save-skill','reset-skill'].forEach(function(id){$('#'+id).disabled=state.running;});
     $('#logbox').innerHTML=state.logs.concat(state.warns.map(function(w){return '[告警] '+w;})).map(function(l){return '<div>'+esc(l)+'</div>';}).join('')||'<div class="empty">尚无日志</div>';
@@ -135,6 +197,7 @@
       var res=await fetch('api/health',{cache:'no-store',signal:AbortSignal.timeout(15000)});
       if(!res.ok)throw new Error('HTTP '+res.status);
       var h=await res.json();backendReady=h.ready===true;
+      cloudHistory=h.cloudHistory===true;
       if(Number.isInteger(h.maxRows)&&h.maxRows>0){$('#f-max').max=h.maxRows;if(Number($('#f-max').value)>h.maxRows)$('#f-max').value=String(h.maxRows);}
       $('#health').className='health '+(backendReady?'ready':'bad');
       $('#health-text').textContent=backendReady?'接口配置已填写':'服务尚未就绪';
@@ -144,7 +207,7 @@
     }catch(e){
       backendReady=false;$('#health').className='health bad';$('#health-text').textContent='服务未连接';
       status('无法连接 /api/health。请通过已部署的 Cloudflare 网站网址访问。','err');
-    }render();
+    }render();if(cloudHistory)refreshHistory(true);else historyNote('云端任务记录尚未启用，请检查网站部署。');
   }
   function readForm(){
     var max=Number($('#f-max').value),token=$('#f-token').value.trim();
@@ -171,16 +234,27 @@
     state.rows=Array.from(byId.values()).sort(function(a,b){return tiers.indexOf(a['层级'])-tiers.indexOf(b['层级']);});
   }
   async function run(resume){
-    if(state.running||state.cancelling||!backendReady||previewData)return;
+    if(state.running||state.cancelling||preparing||!backendReady||previewData)return;
     var token,cfg;
     try{
       if(resume){if(!state.config||state.complete)return;token=$('#f-token').value.trim();if(!token)throw new Error('请填写访问口令。');var parallel=Number($('#f-concurrency').value||2);if(![1,2,3].includes(parallel))throw new Error('并行行业数须为 1、2 或 3。');cfg=Object.assign({},state.config,{concurrency:parallel});state.config=cfg;}
       else{var form=readForm();token=form.token;cfg=form.config;}
       if(!resume&&Object.keys(state.jobs||{}).length)throw new Error('仍有已提交的后台任务，请先点击「继续未完成批次」取回或停止任务，再重新生成。');
     }catch(e){status(e.message,'err');return;}
+    var cloudTaskId=null;
+    if(cloudHistory){
+      preparing=true;render();
+      try{
+        var task=await taskRequest(resume&&state.taskId?'/'+state.taskId+'/resume':'',{config:cfg});
+        cloudTaskId=task.snapshot.taskId;
+        if(resume){applySnapshot(task.snapshot);cfg=Object.assign({},task.snapshot.config,{concurrency:cfg.concurrency});state.config=cfg;}
+      }catch(e){status('无法保存云端任务：'+e.message,'err');preparing=false;render();return;}
+      preparing=false;
+    }
     try{sessionStorage.setItem(TOKEN,token);}catch(e){/* optional */}
-    if(!resume){resetFilters();Object.assign(state,{rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:cfg,skillInstructions:cfg.skillInstructions,complete:false,startedAt:new Date().toISOString(),finishedAt:'',reportDate:cfg.reportDate,reportTime:cfg.reportTime,cutoff:cfg.cutoffDisplay,states:cfg.states.join('、')||'美国 50 州及 DC'});}
+    if(!resume){resetFilters();Object.assign(state,{taskId:cloudTaskId,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:cfg,skillInstructions:cfg.skillInstructions,complete:false,startedAt:new Date().toISOString(),finishedAt:'',reportDate:cfg.reportDate,reportTime:cfg.reportTime,cutoff:cfg.cutoffDisplay,states:cfg.states.join('、')||'美国 50 州及 DC'});}
     state.running=true;state.stop=false;state.finishedAt='';state.lastError='';save();render();
+    if(cloudHistory)refreshHistory(false);
     var queue=cfg.tiers.filter(function(t){return !state.done.some(function(d){return d.batch===t&&!d.error;});}),halt=false;
     async function batch(tier){
         state.done=state.done.filter(function(d){return d.batch!==tier;});
@@ -193,7 +267,7 @@
           while(true){
             var job=state.jobs&&state.jobs[tier];
             var res;
-            try{res=await fetch('api/screen',{method:'POST',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(45000)]),headers:{'Content-Type':'application/json','x-screen-token':token},body:JSON.stringify(Object.assign({},cfg,{batch:tier,responseId:job||undefined}))});}
+            try{res=await fetch('api/screen',{method:'POST',signal:AbortSignal.any([controller.signal,AbortSignal.timeout(45000)]),headers:{'Content-Type':'application/json','x-screen-token':token},body:JSON.stringify(Object.assign({},cfg,{taskId:state.taskId||undefined,batch:tier,responseId:job||undefined}))});}
             catch(e){
               if(job&&!controller.signal.aborted&&retries++<3){await pause(1000*Math.pow(2,retries),controller.signal);continue;}
               throw e;
@@ -202,15 +276,16 @@
             try{data=JSON.parse(raw);}catch(e){data={error:'服务器返回非 JSON 响应（HTTP '+res.status+'），可继续未完成批次。'};}
             if(!res.ok||!data.ok){
               if(data.restartRequired)delete state.jobs[tier];
+              if(data.taskStopped){state.stop=true;Object.values(controllers).forEach(function(c){c.abort();});}
               var quota=data.diagnostics&&data.diagnostics.code==='insufficient_quota';
               if(job&&!data.restartRequired&&!quota&&(res.status===429||res.status>=500)&&retries++<3){await pause(1000*Math.pow(2,retries),controller.signal);continue;}
-              if([401,403,429].includes(res.status)||quota||data.diagnostics&&[400,401,403,404].includes(data.diagnostics.upstreamStatus))halt=true;
+              if([401,403,409,429].includes(res.status)||quota||data.diagnostics&&[400,401,403,404].includes(data.diagnostics.upstreamStatus))halt=true;
               throw new Error(data.error||'HTTP '+res.status);
             }
             retries=0;
             if(!data.pending)break;
-            if(!data.responseId)throw new Error('后台任务缺少编号。');
-            if(state.jobs[tier]!==data.responseId){state.jobs[tier]=data.responseId;save();}
+            if(!data.responseId&&!(data.taskPending&&state.taskId))throw new Error('后台任务缺少编号。');
+            if(data.responseId&&state.jobs[tier]!==data.responseId){state.jobs[tier]=data.responseId;save();}
             polls++;
             await pause(Math.min(Math.max(Number(data.retryAfterMs)||2500,1000)*(polls<5?1:polls<15?2:3),10000),controller.signal);
           }
@@ -225,7 +300,7 @@
           state.done.push({batch:tier,rows:0,error:true});
           var message='['+tier+'] '+(state.stop?'用户停止：本批未完成':e.name==='AbortError'||e.name==='TimeoutError'?'请求超时；本批未完成':e.message);
           state.lastError+=(state.lastError?'\n':'')+message;state.warns.push(message);
-        }finally{clearTimeout(timer);delete controllers[tier];save();render();}
+        }finally{clearTimeout(timer);delete controllers[tier];save();render();if(cloudHistory)refreshHistory(false);}
     }
     async function worker(){while(queue.length&&!state.stop&&!halt)await batch(queue.shift());}
     try{
@@ -235,10 +310,12 @@
       activeTasks=[];
       state.running=false;state.active='';state.finishedAt=new Date().toISOString();
       state.complete=cfg.tiers.every(function(t){return state.done.some(function(d){return d.batch===t&&!d.error;});});
+      if(cloudHistory&&state.taskId&&!state.cancelling){try{var stored=await taskRequest('/'+state.taskId);applySnapshot(stored.snapshot);}catch(e){state.warns.push('云端读取未完成：'+e.message);}}
       save();render();
       if(state.lastError&&!state.stop){status('生成失败：'+state.lastError,'err');$('#run-details').open=true;}
       else if(state.complete&&!state.rows.length){status('本次检索完成，但没有符合证据要求的记录。可下载空表与检索摘要，请查看生成详情。','warn');$('#run-details').open=true;}
       else status(state.complete?'报表生成完成，共 '+state.rows.length+' 条记录。可下载 Excel、CSV 或 ZIP。':'生成未完成，已保留 '+state.rows.length+' 条记录。可下载部分结果，或继续未完成批次。',state.complete?'ok':'warn');
+      if(cloudHistory)refreshHistory(false);
     }
   }
   function pause(ms,signal){
@@ -256,6 +333,7 @@
     Object.keys(controllers).forEach(function(t){controllers[t].abort();});render();
     try{
       await Promise.allSettled(activeTasks);
+      if(cloudHistory&&state.taskId){var stopped=await taskRequest('/'+state.taskId+'/stop',{});applySnapshot(stopped.snapshot);status('已停止云端任务，已生成的表格仍可下载。','warn');refreshHistory(false);return;}
       var jobs=Object.entries(state.jobs||{});
       var cancelled=await Promise.allSettled(jobs.map(async function(entry){
         var tier=entry[0],job=entry[1];
@@ -294,10 +372,10 @@
   });
   $('#reset-skill').addEventListener('click',function(){if(state.running)return;$('#f-skill').value=window.SKILL_MD||'';try{localStorage.removeItem(SKILL_STORE);}catch(e){}$('#skill-state').textContent='已恢复默认说明';});
   $('#clear').addEventListener('click',function(){
-    if(state.running||state.cancelling||previewData)return;
+    if(state.running||state.cancelling||preparing||previewData)return;
     if(Object.keys(state.jobs||{}).length){status('仍有后台任务，请先继续取回结果或停止任务后再清空。','err');return;}
     resetFilters();
-    Object.assign(state,{rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,startedAt:'',finishedAt:'',cutoff:'',states:'',reportDate:'',reportTime:'',skillInstructions:'',lastError:''});
+    Object.assign(state,{taskId:null,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,startedAt:'',finishedAt:'',cutoff:'',states:'',reportDate:'',reportTime:'',skillInstructions:'',lastError:''});
     save();render();status('已清空，可以重新确认生成。');
   });
   ['csv','xlsx','zip','summary'].forEach(function(kind){$('#dl-'+kind).addEventListener('click',function(){
@@ -308,6 +386,20 @@
   $('#table-search').addEventListener('input',renderTable);
   ['table-tier','table-status'].forEach(function(id){$('#'+id).addEventListener('change',renderTable);});
   $('#table-reset').addEventListener('click',function(){resetFilters();renderTable();});
+  $('#history-refresh').addEventListener('click',function(){refreshHistory(true);});
+  $('#f-token').addEventListener('change',function(){if(cloudHistory)refreshHistory(true);});
+  ['history-from','history-to'].forEach(function(id){$('#'+id).addEventListener('change',function(){historyPage=0;render();refreshHistory(false);});});
+  $('#history-reset').addEventListener('click',function(){$('#history-from').value='';$('#history-to').value='';historyPage=0;render();refreshHistory(false);});
+  $('#history-prev').addEventListener('click',function(){if(historyPage){historyPage--;refreshHistory(false);}});
+  $('#history-next').addEventListener('click',function(){if((historyPage+1)*10<historyTotal){historyPage++;refreshHistory(false);}});
+  $('#history-list').addEventListener('click',function(e){var button=e.target.closest('[data-task-action]');if(button)historyAction(button.dataset.taskAction,button.dataset.taskId);});
+  $('#history-delete').addEventListener('click',async function(){
+    if(state.running||state.cancelling||preparing)return;
+    var from=$('#history-from').value,to=$('#history-to').value;if(!from&&!to)return;
+    if(!window.confirm('删除所选报表日期范围内的云端任务？正在执行或尚未取回的任务会保留；删除后 7 天内可撤销。'))return;
+    try{var data=await taskRequest('/delete',{from:from,to:to});await refreshHistory(true);historyNote('已删除 '+data.deleted+' 个任务，保留 '+data.blocked+' 个待停止或取回的任务。');}catch(e){historyNote(e.message,true);}
+  });
+  $('#history-undo').addEventListener('click',async function(){try{var data=await taskRequest('/undo',{});await refreshHistory(false);historyNote('已恢复 '+data.restored+' 个任务。');}catch(e){historyNote(e.message,true);}});
   render();
   if(previewData){$('#health-text').textContent='界面预览 · 不调用 API';status('历史数据预览：'+(state.reportDate||'')+' 版；可试填日期和 Skill，正式生成需配置 OpenAI。');}else health();
   window.SimpleApp={state:state,run:run,render:render,FIELDS:R.FIELDS,visibleRows:function(){return visibleRows().map(function(item){return item.row;});},csvText:function(){return R.csv(state.rows);},summaryText:function(){return R.summary(state.rows,state);}};
