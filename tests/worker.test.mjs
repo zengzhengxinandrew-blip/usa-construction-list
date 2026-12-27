@@ -7,6 +7,18 @@ const row=()=>Object.assign(Object.fromEntries(fields.map(k=>[k,''])),{'层级':
 const cfg={batch:'P0',tiers:['P0'],states:[],extraTerms:[],maxRows:40,cutoff:'2026-12-01T09:00:00.000Z',skillInstructions:'只关注厂房改造，未知事项留空。'};
 const request=(body=cfg,token='secret')=>new Request('https://test.invalid/api/screen',{method:'POST',headers:{'Content-Type':'application/json','x-screen-token':token},body:JSON.stringify(body)});
 const env=()=>({SCREEN_TOKEN:'secret',OPENAI_API_KEY:'api-test-key',OPENAI_MODEL:'test-model'});
+test('whitespace-only key is not reported as ready',async()=>{
+  const configured={...env(),OPENAI_API_KEY:'   '};
+  assert.equal((await(await worker.fetch(new Request('https://test.invalid/api/health'),configured)).json()).ready,false);
+  assert.equal((await worker.fetch(request(),configured)).status,503);
+});
+test('body byte limit applies before JSON parsing including streamed requests',async()=>{
+  const big='中'.repeat(90000);
+  const r=new Request('https://test.invalid/api/screen',{method:'POST',headers:{'x-screen-token':'secret'},body:big});
+  assert.equal((await worker.fetch(r,env())).status,413);
+  const declared=new Request('https://test.invalid/api/screen',{method:'POST',headers:{'x-screen-token':'secret','Content-Length':'300000'},body:'{}'});
+  assert.equal((await worker.fetch(declared,env())).status,413);
+});
 function complete(metadata,rows=[row()]){return {id:'resp_test_123',status:'completed',model:'test-model',metadata,usage:{input_tokens:100,output_tokens:200,total_tokens:300},output:[
   {id:'ws_1',type:'web_search_call',status:'completed',action:{type:'search',queries:['real query'],sources:[{url:'https://example.com/Project',title:'Project'}]}},
   {id:'ws_2',type:'web_search_call',status:'completed',action:{type:'open_page',url:'https://example.com/Project'}},
@@ -21,6 +33,15 @@ async function withAPI(fn,handler){
   };
   try{return await fn(calls);}finally{globalThis.fetch=original;}
 }
+test('actual search with no results returns a genuine zero-row report',async()=>withAPI(async()=>{
+  const res=await worker.fetch(request(),env());assert.equal(res.status,200);const data=await res.json();assert.deepEqual(data.rows,[]);assert.deepEqual(data.coverage.sources,[]);
+},(call,metadata)=>{const r=complete(metadata,[]);r.output=r.output.filter(x=>x.type!=='web_search_call'||x.action.type==='search');r.output[0].action.sources=[];return Response.json(r);}));
+test('oversized model cell cannot break all Excel downloads',async()=>withAPI(async()=>{
+  const data=await(await worker.fetch(request(),env())).json();assert.equal(data.rows.length,0);assert.ok(data.warnings.some(w=>w.includes('32767')));
+},(call,metadata)=>{const r=row();r['公开事实与限制']='a'.repeat(32768);return Response.json(complete(metadata,[r]));}));
+test('missing background ID is an error instead of an unrecoverable pending success',async()=>withAPI(async()=>{
+  const res=await worker.fetch(request(),env());assert.equal(res.status,502);assert.ok((await res.json()).error.includes('编号'));
+},()=>Response.json({status:'queued'})));
 test('only OpenAI key and access token are required for configuration readiness',async()=>{
   const data=await(await worker.fetch(new Request('https://test.invalid/api/health'),env())).json();
   assert.equal(data.ready,true);assert.equal(data.search,'openai-web-search');assert.equal(data.background,true);
@@ -41,6 +62,11 @@ for(const [label,body] of [
   ['cancel without ID',{...cfg,action:'cancel'}]
 ])test('request validation: '+label,async()=>assert.equal((await worker.fetch(request(body),env())).status,400));
 test('server row cap cannot be overridden',async()=>assert.equal((await worker.fetch(request(),{...env(),AI_MAX_ROWS:'5'})).status,400));
+test('lowering new-task row cap does not strand existing tasks',async()=>withAPI(async()=>{
+  const first=await(await worker.fetch(request(),env())).json();
+  const res=await worker.fetch(request({...cfg,responseId:first.responseId}),{...env(),AI_MAX_ROWS:'5'});
+  assert.equal(res.status,200);
+},(call,metadata,calls)=>Response.json(calls.length===1?{id:'resp_old_cap',status:'queued',metadata}:complete(metadata))));
 test('Responses request actually contains edited Skill, cutoff, hosted search and strict 28-column schema',async()=>withAPI(async calls=>{
   const response=await worker.fetch(request(),env());assert.equal(response.status,200);const data=await response.json();
   assert.equal(calls.length,1);assert.equal(calls[0].url,'https://api.openai.com/v1/responses');

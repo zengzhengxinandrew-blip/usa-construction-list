@@ -30,12 +30,12 @@ const TIER_TERMS = {
 const SECURITY_HEADERS={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'strict-origin-when-cross-origin','Permissions-Policy':'geolocation=(), microphone=(), camera=()'};
 const US_STATES=new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' '));
 const API='https://api.openai.com/v1/responses';
-const APP_VERSION='20261227-openai-reports-4-diagnostics';
+const APP_VERSION='20261227-openai-reports-5-parallel';
 function json(body,status=200){return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...SECURITY_HEADERS}});}
 function today(){return new Date().toISOString().slice(0,10);}
 function limit(value,fallback,min,max){const n=Number(value);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
 function rowLimit(env){return limit(env.AI_MAX_ROWS,100,1,100);}
-function model(env){return env.OPENAI_MODEL||'gpt-6.3-astra';}
+function model(env){return String(env.OPENAI_MODEL||'').trim()||'gpt-6.3-astra';}
 function safeEqual(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let x=0;for(let i=0;i<a.length;i++)x|=a.charCodeAt(i)^b.charCodeAt(i);return x===0;}
 function normUrl(value){try{const u=new URL(String(value).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return '';['utm_source','utm_medium','utm_campaign','utm_term','utm_content','fbclid','gclid'].forEach(k=>u.searchParams.delete(k));u.hash='';return u.href;}catch{return '';}}
 async function fingerprint(cfg){const data=new TextEncoder().encode(JSON.stringify(cfg));const hash=await crypto.subtle.digest('SHA-256',data);return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');}
@@ -113,9 +113,9 @@ function parseResult(response){
     }
   }
   if(!actions.some(a=>a.type==='search'))throw new Error('本批没有完成的网页搜索调用，已拒绝产出无检索结果。');
-  if(!sources.size)throw new Error('OpenAI 未返回可追溯来源，已拒绝把模型文字当作已检索证据。');
   let parsed;try{parsed=JSON.parse(parts.join(''));}catch{throw new Error('OpenAI 未返回可解析的报表 JSON，请减少行数或重试。');}
   if(!parsed||!Array.isArray(parsed.rows))throw new Error('OpenAI 报表缺少 rows 数组。');
+  if(parsed.rows.length&&!sources.size)throw new Error('OpenAI 未返回可追溯来源，已拒绝把模型文字当作已检索证据。');
   return {parsed,sources:Array.from(sources.values()),queries:Array.from(new Set(queries)),actions,warnings};
 }
 function normalizeRows(rows, batch, maxRows, allowedUrls) {
@@ -131,6 +131,7 @@ function normalizeRows(rows, batch, maxRows, allowedUrls) {
       if (PLACEHOLDERS.test(v)) v = '';
       r[f] = v;
     });
+    if(FIELDS.some(f=>r[f].length>32767)){warnings.push('丢弃一行：单元格超过 Excel 的 32767 字符上限');continue;}
     if (STATUSES.indexOf(r['状态']) < 0) { warnings.push('丢弃一行：状态值不合法（' + (r['状态'] || '空') + '）'); continue; }
     if (TIERS.indexOf(r['层级']) < 0) { warnings.push('丢弃一行：层级值不合法（' + (r['层级'] || '空') + '）'); continue; }
     if (r['层级'] !== batch) { warnings.push('丢弃一行：层级与本次批次不符（' + r['层级'] + ' ≠ ' + batch + '）'); continue; }
@@ -184,15 +185,26 @@ async function rateLimit(env){
   const key='screen:'+today(),cur=Number(await env.SCREEN_KV.get(key)||0),cap=limit(env.SCREEN_DAILY_LIMIT,60,1,100000);
   if(cur>=cap)return {ok:false};await env.SCREEN_KV.put(key,String(cur+1),{expirationTtl:90000});return {ok:true,left:cap-cur-1};
 }
+async function readBody(request){
+  const max=250000;
+  if(Number(request.headers.get('content-length'))>max)throw Object.assign(new Error('请求内容过长'),{httpStatus:413});
+  const reader=request.body?.getReader();if(!reader)return '';
+  const chunks=[];let size=0;
+  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>max){await reader.cancel();throw Object.assign(new Error('请求内容过长'),{httpStatus:413});}chunks.push(value);}}
+  finally{reader.releaseLock();}
+  const bytes=new Uint8Array(size);let offset=0;for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+  return new TextDecoder().decode(bytes);
+}
 async function handleScreen(request,env){
   if(!env.SCREEN_TOKEN)return json({error:'服务端未配置 SCREEN_TOKEN。'},503);
   if(!safeEqual(request.headers.get('x-screen-token')||'',env.SCREEN_TOKEN))return json({error:'访问口令不正确'},401);
-  let body;try{const raw=await request.text();if(raw.length>250000)return json({error:'请求内容过长'},413);body=JSON.parse(raw);}catch{return json({error:'请求体不是合法 JSON'},400);}
+  let body;try{body=JSON.parse(await readBody(request));}catch(e){return json({error:e.httpStatus===413?e.message:'请求体不是合法 JSON'},e.httpStatus||400);}
   if(!body||typeof body!=='object'||Array.isArray(body))return json({error:'请求体必须是 JSON 对象'},400);
   const batch=String(body.batch||'').toUpperCase();
   if(!TIERS.includes(batch)||(Array.isArray(body.tiers)&&!body.tiers.includes(batch)))return json({error:'batch 必须是所选 P0 / P1 / P2'},400);
-  const maxRows=body.maxRows==null?Math.min(40,rowLimit(env)):Number(body.maxRows);
-  if(!Number.isInteger(maxRows)||maxRows<1||maxRows>rowLimit(env))return json({error:'maxRows 必须为 1–'+rowLimit(env)+' 的整数'},400);
+  const cap=body.responseId?100:rowLimit(env);
+  const maxRows=body.maxRows==null?Math.min(40,cap):Number(body.maxRows);
+  if(!Number.isInteger(maxRows)||maxRows<1||maxRows>cap)return json({error:'maxRows 必须为 1–'+cap+' 的整数'},400);
   if(body.states!=null&&!Array.isArray(body.states))return json({error:'states 必须为州缩写数组'},400);
   const states=Array.from(new Set((body.states||[]).map(s=>String(s).toUpperCase())));
   if(states.some(s=>!US_STATES.has(s)))return json({error:'states 包含无效州缩写'},400);
@@ -205,7 +217,7 @@ async function handleScreen(request,env){
   if(body.responseId!=null&&(typeof body.responseId!=='string'||!/^resp_[A-Za-z0-9_-]{1,180}$/.test(body.responseId)))return json({error:'后台任务编号不合法'},400);
   if(body.action!=null&&body.action!=='cancel')return json({error:'不支持的任务操作'},400);
   if(body.action==='cancel'&&!body.responseId)return json({error:'取消任务需要 responseId'},400);
-  if(!env.OPENAI_API_KEY)return json({error:'请在 Cloudflare 配置 OPENAI_API_KEY；不需要其他搜索服务密钥。'},503);
+  if(!String(env.OPENAI_API_KEY||'').trim())return json({error:'请在 Cloudflare 配置 OPENAI_API_KEY；不需要其他搜索服务密钥。'},503);
   let skill=body.skillInstructions;
   if(!skill&&env.ASSETS){const res=await env.ASSETS.fetch(new Request(new URL('/data/SKILL.md',request.url)));if(res.ok)skill=await res.text();}
   skill=skill||'按当前范围筛查中国大陆及香港集团在美国的制造设施、建设与改造，提供证据与待核问题。';
@@ -234,7 +246,10 @@ async function handleScreen(request,env){
       text:{format:{type:'json_schema',name:'us_construction_report',strict:true,schema:outputSchema(batch,maxRows)}}
     });
   }
-  if(['queued','in_progress'].includes(response.status))return json({ok:true,pending:true,responseId:response.id,status:response.status,retryAfterMs:2500},202);
+  if(['queued','in_progress'].includes(response.status)){
+    if(typeof response.id!=='string'||!/^resp_[A-Za-z0-9_-]{1,180}$/.test(response.id))throw new Error('OpenAI 未返回有效后台任务编号；请检查服务响应。');
+    return json({ok:true,pending:true,responseId:response.id,status:response.status,retryAfterMs:2500},202);
+  }
   if(response.status==='failed')throw apiFailure(env,0,response.error||{});
   if(response.status!=='completed')return json({error:response.status==='incomplete'?'OpenAI 输出未完成，请减少每批行数或提高输出上限后重新生成。'+(response.incomplete_details?.reason?'原因：'+safeDiagnostic(response.incomplete_details.reason,env,120):''):'OpenAI 任务已取消，可继续未完成批次。',restartRequired:true},502);
   let result;
@@ -248,7 +263,7 @@ async function handleScreen(request,env){
     usage:response.usage?{input_tokens:response.usage.input_tokens,output_tokens:response.usage.output_tokens,total_tokens:response.usage.total_tokens}:null
   });
 }
-function handleHealth(env){return json({version:APP_VERSION,ready:!!env.SCREEN_TOKEN&&!!env.OPENAI_API_KEY,tokenConfigured:!!env.SCREEN_TOKEN,llm:env.OPENAI_API_KEY?'openai-responses':'none',search:env.OPENAI_API_KEY?'openai-web-search':'none',model:model(env),maxRows:rowLimit(env),rateLimit:!!env.SCREEN_KV,background:true});}
+function handleHealth(env){const key=!!String(env.OPENAI_API_KEY||'').trim();return json({version:APP_VERSION,ready:!!env.SCREEN_TOKEN&&key,tokenConfigured:!!env.SCREEN_TOKEN,llm:key?'openai-responses':'none',search:key?'openai-web-search':'none',model:model(env),maxRows:rowLimit(env),rateLimit:!!env.SCREEN_KV,background:true});}
 export default {async fetch(request,env={}){
   const url=new URL(request.url);
   if(url.pathname==='/api/health'&&request.method==='GET')return handleHealth(env);

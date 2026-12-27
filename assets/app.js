@@ -99,11 +99,6 @@
     $('#field-chips').innerHTML = ['全部'].concat(groups).map(function (g) {
       return '<span class="chip' + ((g === '全部' && !fieldGroup) || g === fieldGroup ? ' on' : '') + '" data-g="' + (g === '全部' ? '' : esc(g)) + '">' + esc(g) + '</span>';
     }).join('');
-    $('#field-chips').addEventListener('click', function (e) {
-      var c = e.target.closest('.chip'); if (!c) return;
-      fieldGroup = c.dataset.g; renderFields();
-    });
-    $('#field-search').addEventListener('input', paintFieldRows);
     $('#csv-header').textContent = SPEC.csvHeader || '';
     paintFieldRows();
   }
@@ -135,11 +130,16 @@
 
   /* ================= Markdown 渲染 ================= */
   function inline(s) {
-    return esc(s)
-      .replace(/`([^`]+)`/g, '<code>$1</code>')
-      .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
-      .replace(/(?<!["'=\/])\b(https?:\/\/[^\s<)"']+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+    var out='',at=0,re=/`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|(https?:\/\/[^\s<)"']+)/g,m;
+    function text(v){return esc(v).replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');}
+    while((m=re.exec(s))){
+      out+=text(s.slice(at,m.index));at=re.lastIndex;
+      if(m[1]!==undefined){out+='<code>'+esc(m[1])+'</code>';continue;}
+      var url=m[3]||m[4],valid=false;
+      try{var u=new URL(url);valid=['http:','https:'].includes(u.protocol)&&!u.username&&!u.password;}catch(e){}
+      out+=valid?'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+text(m[2]||url)+'</a>':text(m[2]||url);
+    }
+    return out+text(s.slice(at));
   }
   var HEADS = [];
   function renderMarkdown(md) {
@@ -223,11 +223,12 @@
       else if (c === '\n') { row.push(f); rows.push(row); row = []; f = ''; }
       else if (c !== '\r') f += c;
     }
+    if(q)throw new Error('CSV 引号未闭合，请检查文件格式。');
     if (f !== '' || row.length) { row.push(f); rows.push(row); }
     return rows.filter(function (r) { return r.some(function (c) { return c.trim() !== ''; }); });
   }
   function loadCSV(text, label) {
-    var rows = parseCSV(text);
+    var rows;try{rows=parseCSV(text);}catch(e){alert(e.message);return;}
     if (!rows.length) { alert('没有解析到任何内容'); return; }
     HEAD = rows[0].map(function (s) { return s.trim(); });
     ROWS = rows.slice(1);
@@ -245,7 +246,7 @@
   function cellVal(r, name) { var i = idxOf(name); return i >= 0 ? (r[i] || '') : ''; }
 
   function buildFilters() {
-    var ss = ['', ], ts = [];
+    var ss = [''], ts = [''];
     ROWS.forEach(function (r) {
       var s = cellVal(r, '状态'), t = cellVal(r, '层级');
       if (s && ss.indexOf(s) < 0) ss.push(s);
@@ -278,7 +279,7 @@
     });
 
     // 统计
-    var groups = {}, sc = {}, tc = {}, withEvidence = 0;
+    var groups = Object.create(null), sc = Object.create(null), tc = Object.create(null), withEvidence = 0;
     ROWS.forEach(function (r) {
       var g = cellVal(r, '集团'), s = cellVal(r, '状态'), t = cellVal(r, '层级');
       if (g) groups[g] = 1;
@@ -338,8 +339,10 @@
     });
   }
   function readFile(f) {
+    if(f.size>5*1024*1024){alert('CSV 文件超过 5 MB，请拆分后导入。');return;}
     var fr = new FileReader();
     fr.onload = function () { loadCSV(fr.result, f.name); };
+    fr.onerror = function () { alert('无法读取 CSV 文件，请重试。'); };
     fr.readAsText(f, 'UTF-8');
   }
 
@@ -347,6 +350,8 @@
   renderOverview();
   renderDeliverables();
   renderFields();
+  $('#field-chips').addEventListener('click',function(e){var c=e.target.closest('.chip');if(c){fieldGroup=c.dataset.g;renderFields();}});
+  $('#field-search').addEventListener('input',paintFieldRows);
   renderQA();
   renderSkill();
   initViewer();
@@ -379,7 +384,7 @@
       return ROWS.length;
     },
     getStats: function () {
-      var sc = {}, tc = {}, groups = {};
+      var sc = Object.create(null), tc = Object.create(null), groups = Object.create(null);
       ROWS.forEach(function (r) {
         var s = cellVal(r, '状态'), t = cellVal(r, '层级'), g = cellVal(r, '集团');
         if (s) sc[s] = (sc[s] || 0) + 1;

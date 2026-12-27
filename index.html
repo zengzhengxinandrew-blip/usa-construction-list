@@ -50,6 +50,7 @@
           </fieldset>
           <label class="field" for="f-states">州范围<input type="text" id="f-states" placeholder="全部；或填写 TX, CA"></label>
           <label class="field" for="f-max">每个行业最多记录数<input type="number" id="f-max" value="40" min="1" max="100"></label>
+          <label class="field" for="f-concurrency">同时检索的行业数<select id="f-concurrency"><option value="1">1 个（降低瞬时用量）</option><option value="2" selected>2 个（推荐）</option><option value="3">3 个（需要更高接口限额）</option></select></label>
           <label class="field" for="f-terms">补充检索词<input type="text" id="f-terms" placeholder="最多 4 个，以逗号分隔"></label>
         </div>
       </details>

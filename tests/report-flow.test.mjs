@@ -20,6 +20,69 @@ function harness(fetcher,storage=new Map(),preview=null,drafts=new Map()){
   vm.runInContext(bundle,context); vm.runInContext(reports,context); vm.runInContext(frontend,context);
   return {context,elements,checks,storage,app:context.SimpleApp,ready:()=>new Promise(resolve=>setImmediate(resolve))};
 }
+test('bounded pool starts two independent batches and preserves deterministic tier priority',async()=>{
+  const pending=new Map(),calls=[];
+  const h=harness(async(url,opts)=>{
+    if(url.includes('health'))return health();const tier=JSON.parse(opts.body).batch;calls.push(tier);
+    return new Promise(resolve=>pending.set(tier,()=>resolve(api([sample(tier,'same project')]))));
+  });await h.ready();h.elements['f-token'].value='secret';const running=h.app.run(false);await h.ready();
+  assert.deepEqual(calls,['P0','P1']);pending.get('P1')();await h.ready();assert.deepEqual(calls,['P0','P1','P2']);
+  pending.get('P2')();await h.ready();pending.get('P0')();await running;
+  assert.equal(h.app.state.rows.length,1);assert.equal(h.app.state.rows[0]['层级'],'P0');assert.equal(h.app.state.complete,true);
+});
+test('serial mode never starts a second batch until the first completes',async()=>{
+  const pending=new Map(),calls=[];const h=harness(async(url,opts)=>{
+    if(url.includes('health'))return health();const tier=JSON.parse(opts.body).batch;calls.push(tier);return new Promise(resolve=>pending.set(tier,()=>resolve(api([sample(tier,tier)]))));
+  });await h.ready();h.elements['f-token'].value='secret';h.elements['f-concurrency'].value='1';const running=h.app.run(false);await h.ready();assert.deepEqual(calls,['P0']);
+  pending.get('P0')();await h.ready();assert.deepEqual(calls,['P0','P1']);pending.get('P1')();await h.ready();pending.get('P2')();await running;assert.equal(h.app.state.complete,true);
+});
+test('authentication failure stops scheduling remaining batches',async()=>{
+  const calls=[],h=harness(async(url,opts)=>url.includes('health')?health():(calls.push(JSON.parse(opts.body).batch),Response.json({error:'口令错误'},{status:401})));
+  await h.ready();h.elements['f-token'].value='wrong';await h.app.run(false);assert.deepEqual(calls,['P0','P1']);assert.equal(h.app.state.complete,false);
+});
+test('upstream API credential errors also stop new scheduling behind gateway status',async()=>{
+  const calls=[],h=harness(async(url,opts)=>url.includes('health')?health():(calls.push(JSON.parse(opts.body).batch),Response.json({error:'OpenAI key invalid',diagnostics:{upstreamStatus:401}},{status:502})));
+  await h.ready();h.elements['f-token'].value='secret';await h.app.run(false);assert.deepEqual(calls,['P0','P1']);
+});
+test('saved background IDs cannot be discarded by clear or fresh confirmation',async()=>{
+  const cfg={tiers:['P0'],concurrency:2,states:[],maxRows:40,cutoff:'2026-12-01T00:00:00Z',skillInstructions:'说明'};
+  const storage=new Map([['us-simple-openai-v3',JSON.stringify({rows:[],done:[],logs:[],warns:[],coverage:[],config:cfg,jobs:{P0:'resp_saved'}})]]);
+  let calls=0;const h=harness(async url=>url.includes('health')?health():(calls++,api()),storage);await h.ready();h.elements['f-token'].value='secret';
+  h.elements.clear.events.click();await h.app.run(false);assert.equal(h.app.state.jobs.P0,'resp_saved');assert.equal(calls,0);assert.equal(h.elements.stop.hidden,false);
+  assert.ok(h.elements.status.textContent.includes('后台任务'));
+});
+test('rendering unchanged state avoids rebuilding the full worksheet and summary',async()=>{
+  const h=harness(async url=>url.includes('health')?health():api([sample()]));await h.ready();h.elements['f-token'].value='secret';await h.app.run(false);
+  let tableWrites=0,summaryCalls=0;var html=h.elements.preview.innerHTML;
+  Object.defineProperty(h.elements.preview,'innerHTML',{get:()=>html,set:v=>{tableWrites++;html=v;}});
+  const original=h.context.ReportFiles.summary;h.context.ReportFiles.summary=(...args)=>{summaryCalls++;return original(...args);};
+  for(let i=0;i<100;i++)h.app.render();assert.equal(tableWrites,0);assert.equal(summaryCalls,0);
+  h.elements['table-search'].value='不存在';h.elements['table-search'].events.input();assert.equal(tableWrites,1);
+});
+test('poll transport retry reuses the original task ID without a second create',async()=>{
+  const calls=[],h=harness(async(url,opts)=>{
+    if(url.includes('health'))return health();const body=JSON.parse(opts.body);calls.push(body);
+    if(calls.length===1)return Response.json({ok:true,pending:true,responseId:'resp_retry',retryAfterMs:1000});
+    if(calls.length===2)throw new TypeError('temporary network failure');return api([sample()]);
+  });await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
+  assert.equal(calls.length,3);assert.equal(calls.filter(c=>!c.responseId).length,1);assert.equal(calls[2].responseId,'resp_retry');assert.equal(h.app.state.complete,true);
+});
+test('polling the same pending ID does not repeatedly serialize the whole report',async()=>{
+  let polls=0,writes=0;const storage=new Map(),h=harness(async(url,opts)=>{
+    if(url.includes('health'))return health();const b=JSON.parse(opts.body);
+    if(b.responseId)polls++;
+    return polls<2?Response.json({ok:true,pending:true,responseId:'resp_same',retryAfterMs:1000}):api([sample()]);
+  },storage);const original=storage.set.bind(storage);storage.set=(k,v)=>{if(k==='us-simple-openai-v3')writes++;return original(k,v);};
+  await h.ready();h.elements['f-token'].value='secret';h.checks[1].checked=false;h.checks[2].checked=false;await h.app.run(false);
+  assert.equal(polls,2);assert.equal(writes,4);assert.equal(h.app.state.complete,true);
+});
+test('local latency comparison uses the same three simulated upstream tasks',async t=>{
+  async function measure(parallel){
+    const h=harness(async(url,opts)=>{if(url.includes('health'))return health();await new Promise(r=>setTimeout(r,100));return api([sample(JSON.parse(opts.body).batch,JSON.parse(opts.body).batch)]);});
+    await h.ready();h.elements['f-token'].value='secret';h.elements['f-concurrency'].value=String(parallel);const start=performance.now();await h.app.run(false);return performance.now()-start;
+  }
+  const serial=await measure(1),parallel=await measure(2);t.diagnostic(JSON.stringify({simulatedTaskMs:100,serialMs:Math.round(serial),parallelMs:Math.round(parallel),reductionPercent:Math.round((1-parallel/serial)*100)}));
+});
 const health=()=>Response.json({ready:true,llm:'test',search:'test'});
 function api(rows=[]){return Response.json({ok:true,rows,coverage:{queries:['test'],sources:['https://example.com/Project']},warnings:[]});}
 test('confirmed run executes every selected batch and exports four formats',async()=>{
@@ -50,16 +113,17 @@ test('failed batch is persisted and explicit resume retries only incomplete batc
     return b==='P1'&&failure?Response.json({error:'quota'}, {status:502}):api([sample(b,b)]);
   });
   await h.ready();h.elements['f-token'].value='secret';await h.app.run(false);
-  assert.equal(h.app.state.complete,false);assert.equal(h.app.state.rows.length,1);
+  assert.equal(h.app.state.complete,false);assert.equal(h.app.state.rows.length,2);
   assert.ok(h.context.ReportFiles.file('zip',h.app.state.rows,h.app.state).name.includes('部分结果'));
   assert.ok(JSON.parse(h.storage.get('us-simple-openai-v3')).done.some(d=>d.error));
   failure=false;await h.app.run(true);
-  assert.deepEqual(calls,['P0','P1','P1','P2']);assert.equal(h.app.state.complete,true);
+  assert.deepEqual(calls,['P0','P1','P2','P1']);assert.equal(h.app.state.complete,true);
   assert.equal(h.app.state.done.filter(d=>d.error).length,0);
 });
 test('zero valid records still allows header-only report and coverage download',async()=>{
   const h=harness(async url=>url.includes('health')?health():api());await h.ready();h.elements['f-token'].value='secret';await h.app.run(false);
   assert.equal(h.app.state.complete,true);assert.equal(h.elements['dl-zip'].disabled,false);
+  assert.ok(h.elements.status.textContent.includes('没有符合证据要求'));assert.equal(h.elements['run-details'].open,true);
   assert.equal(h.context.ReportFiles.csv([]).trim().split('\n').length,1);
   assert.ok(h.app.summaryText().includes('0 条筛查记录'));
 });
@@ -186,10 +250,10 @@ test('refresh and resume restore the saved background task ID',async()=>{
 test('stop sends cancellation for a saved OpenAI task',async()=>{
   const calls=[],h=harness(async(url,opts)=>{
     if(url.includes('health'))return health();const body=JSON.parse(opts.body);calls.push(body);
-    return body.action==='cancel'?Response.json({ok:true,cancelled:true}):Response.json({ok:true,pending:true,responseId:'resp_stop_1',retryAfterMs:1000});
+    return body.action==='cancel'?Response.json({ok:true,cancelled:true}):Response.json({ok:true,pending:true,responseId:'resp_stop_'+body.batch,retryAfterMs:1000});
   });await h.ready();h.elements['f-token'].value='secret';const running=h.app.run(false);await h.ready();
   await h.elements.stop.events.click();await running;
-  assert.equal(calls.filter(c=>c.action==='cancel').length,1);assert.equal(h.app.state.running,false);assert.equal(h.app.state.cancelling,false);assert.equal(h.app.state.jobs.P0,undefined);
+  assert.equal(calls.filter(c=>c.action==='cancel').length,2);assert.equal(h.app.state.running,false);assert.equal(h.app.state.cancelling,false);assert.deepEqual(Object.keys(h.app.state.jobs),[]);
 });
 test('failed run keeps the specific cause visible and restores it without another API call',async()=>{
   const storage=new Map(),message='OpenAI HTTP 400：参数 text.format 不受支持';
