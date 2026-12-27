@@ -263,7 +263,7 @@
   function fmtCell(v, col) {
     v = (v || '').trim();
     if (!v) return '<span style="color:var(--line-strong)">—</span>';
-    if (col === '层级') return '<span class="pill ' + v.toLowerCase() + '">' + esc(v) + '</span>';
+    if (col === '层级') return '<span class="pill ' + esc(v.toLowerCase()) + '">' + esc(v) + '</span>';
     if (col === '状态') return '<span class="pill ' + statusClass(v) + '">' + esc(v) + '</span>';
     if (/^https?:\/\//i.test(v)) return '<a href="' + esc(v) + '" target="_blank" rel="noopener" title="' + esc(v) + '">打开链接 ↗</a>';
     return esc(v);
@@ -390,7 +390,11 @@
     },
     exportCSV: function () {
       if (!HEAD.length) return '';
-      var q = function (v) { return /[",\n\r]/.test(v) ? '"' + String(v).replace(/"/g, '""') + '"' : v; };
+      var q = function (v) {
+        v = String(v);
+        if (/^[\s\uFEFF]*[=+@-]/.test(v) || /^[\t\r]/.test(v)) v = "'" + v;
+        return /[",\n\r]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+      };
       return HEAD.map(q).join(',') + '\n' + ROWS.map(function (r) { return HEAD.map(function (_, i) { return q(r[i] || ''); }).join(','); }).join('\n') + '\n';
     },
     _test: { parseCSV: parseCSV, renderMarkdown: renderMarkdown }

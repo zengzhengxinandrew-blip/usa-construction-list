@@ -1,0 +1,4 @@
+# Local development only: copy to .dev.vars, then fill in your own values.
+SCREEN_TOKEN="replace-with-your-own-access-token"
+OPENAI_API_KEY="replace-with-your-openai-api-key"
+OPENAI_MODEL="gpt-6.3-astra"

@@ -196,76 +196,10 @@
       <!-- ---------- 执行筛查 ---------- -->
       <section class="view" id="view-run">
         <div class="notice run-notice">
-          <b>这一页会真正执行筛查</b>
-          <p>调用 <code>/api/screen</code>（<code>public/_worker.js</code> · Cloudflare Pages Advanced Mode Worker），由服务端持有 API Key 调用模型与搜索接口，按 P0 → P1 → P2 <b>分批执行</b>并返回符合 28 列规范的候选行。密钥不会下发到浏览器。每批先执行全部检索词，<b>「事实 1–5」只接受本批检索结果中真实出现的 URL</b>，未配置搜索接口或检索无结果时本批拒绝产出。产出为<b>候选线索</b>，仍须按 SKILL.md 第 4/9 节人工复核，不构成已核验的筛查结论。</p>
-        </div>
-
-        <div class="health-card" id="health-card">
-          <div class="hc-title">后端配置自检 <span class="hc-hint">GET /api/health</span></div>
-          <div class="hc-items" id="health-items"><span class="hc-loading">正在检测…</span></div>
-        </div>
-
-        <div class="run-grid">
-          <div class="panel run-form">
-            <div class="panel-h">启动参数</div>
-            <div class="form-row">
-              <label>资料截点 <small>日期 / 时间 / 时区</small></label>
-              <div class="inline-inputs">
-                <input type="date" id="r-date"><input type="time" id="r-time" value="18:00">
-                <select id="r-tz">
-                  <option value="Asia/Shanghai">Asia/Shanghai</option>
-                  <option value="UTC">UTC</option>
-                  <option value="America/New_York">America/New_York</option>
-                  <option value="America/Los_Angeles">America/Los_Angeles</option>
-                </select>
-              </div>
-            </div>
-            <div class="form-row">
-              <label>覆盖范围 <small>留空 = 美国 50 州及 DC</small></label>
-              <input type="text" id="r-states" placeholder="如 TX, CA, NV（逗号分隔，可留空）">
-            </div>
-            <div class="form-row">
-              <label>行业批次</label>
-              <div class="checks">
-                <label class="cb"><input type="checkbox" value="P0" checked> P0 营养保健</label>
-                <label class="cb"><input type="checkbox" value="P1" checked> P1 受控环境</label>
-                <label class="cb"><input type="checkbox" value="P2" checked> P2 延伸工业</label>
-              </div>
-            </div>
-            <div class="form-row two">
-              <div><label>每批最多行数 <small>1–100</small></label><input type="number" id="r-max" value="40" min="1" max="100"></div>
-              <div><label>访问口令 <small>服务端 SCREEN_TOKEN</small></label><input type="password" id="r-token" placeholder="仅本次会话保存在浏览器"></div>
-            </div>
-            <div class="form-row">
-              <label>补充检索词 <small>可选，逗号分隔，最多 4 个</small></label>
-              <input type="text" id="r-terms" placeholder="如 集团名, 子公司名, cleanroom permit">
-            </div>
-            <div class="run-actions">
-              <button class="btn primary" id="r-start">开始筛查</button>
-              <button class="btn ghost" id="r-stop" disabled>停止</button>
-              <button class="btn ghost" id="r-clear">清空结果</button>
-            </div>
-          </div>
-
-          <div class="panel run-progress">
-            <div class="panel-h">批次进度与覆盖日志</div>
-            <div class="batch-track" id="batch-track"></div>
-            <div class="run-status" id="run-status">等待启动。</div>
-            <div class="stat-line" id="run-statline"></div>
-            <div class="log-head">覆盖日志 / 检索限制</div>
-            <div class="log-box" id="log-box"><div class="log-empty">尚无日志</div></div>
-            <div class="log-head">告警与合规提示</div>
-            <div class="warn-box" id="warn-box"><div class="log-empty">尚无告警</div></div>
-          </div>
-        </div>
-
-        <div class="result-bar" id="result-bar">
-          <div><b id="result-total">0</b><span>累计候选记录</span></div>
-          <div class="result-actions">
-            <button class="btn ghost sm" id="r-view">在台账查看器中查看</button>
-            <button class="btn ghost sm" id="r-csv">导出 28 列 CSV</button>
-            <button class="btn ghost sm" id="r-summary">导出筛查摘要</button>
-          </div>
+          <b>确认生成与下载</b>
+          <p>首页可选择资料截止日期、时间和时区，编辑本次 Skill 说明。由 OpenAI 内置网页搜索执行 P0 / P1 / P2 批次，生成后在线查看完整表格并下载 Excel、CSV 或 ZIP。</p>
+          <p>结果为公开搜索生成的候选线索，原文、来源日期、主体关系与公开联络信息仍需核验。历史截点筛查需另行完成来源日期核验。</p>
+          <a class="btn primary" href="index.html">打开报表生成与下载 →</a>
         </div>
       </section>
 
@@ -273,13 +207,12 @@
 
     <footer class="footer">
       <span>us-construction-list · Skill 交付文件浏览器</span>
-      <span>静态托管于 Cloudflare Pages · 数据不出浏览器</span>
+      <span>Cloudflare Pages · 搜索与模型调用由服务端执行</span>
     </footer>
   </main>
 </div>
 
 <script src="assets/bundle.js"></script>
 <script src="assets/app.js"></script>
-<script src="assets/screen.js"></script>
 </body>
 </html>

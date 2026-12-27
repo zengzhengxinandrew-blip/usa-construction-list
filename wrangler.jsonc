@@ -1,0 +1,15 @@
+{
+  "name": "usa-construction-list",
+  "account_id": "af7fa79ddc3756c04071781f18ff176d",
+  "main": "_worker.js",
+  "compatibility_date": "2026-12-27",
+  "keep_vars": true,
+  "build": {
+    "command": "npm run build"
+  },
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  }
+}

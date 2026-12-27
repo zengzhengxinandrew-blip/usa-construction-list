@@ -3,89 +3,95 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="美国全量筛查 · 运行 Skill 生成 28 列台账并下载文件">
-<title>美国全量筛查 · 运行与下载</title>
+<meta name="description" content="在线查看美国全量筛查台账，并下载同一份 Excel 报表。">
+<title>美国全量筛查 · 在线报表</title>
 <link rel="stylesheet" href="assets/simple.css">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%232f5bd8'/%3E%3Cpath d='M16 20h32M16 32h32M16 44h20' stroke='white' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2312664f'/%3E%3Cpath d='M16 20h32M16 32h32M16 44h20' stroke='white' stroke-width='5'/%3E%3C/svg%3E">
 </head>
 <body>
-<div class="wrap">
-
-  <header class="hd">
-    <div class="brand">
-      <span class="mark">US</span>
-      <div>
-        <h1>美国全量筛查</h1>
-        <p>运行 Skill → 生成台账 → 下载文件</p>
-      </div>
-    </div>
-    <a class="full-link" href="full.html">完整版说明 →</a>
+<main class="workspace">
+  <header class="page-header">
+    <div><h1>美国全量筛查</h1><p>在线查看完整台账，下载同一份 Excel。</p></div>
+    <a class="help-link" href="full.html">使用说明 ↗</a>
   </header>
 
-  <div class="health" id="health">
-    <span class="dot"></span>
-    <b id="health-text">正在检测后端…</b>
-    <span class="hint">模型 / 搜索 API 密钥在 Cloudflare 后台配置，本页只需访问口令</span>
-  </div>
-
-  <section class="card">
-    <h2><span class="num">1</span>运行</h2>
+  <section class="run-controls" aria-label="生成报表">
     <div class="form">
-      <div class="f">
-        <label>访问口令 <small>服务端 SCREEN_TOKEN</small></label>
-        <input type="password" id="f-token" placeholder="仅本次会话保存在浏览器">
+      <div class="run-line">
+        <label class="token-field" for="f-token"><span>访问口令</span><input type="password" id="f-token" autocomplete="off" placeholder="输入口令"></label>
+        <button class="primary" id="start" disabled>确认生成报表</button>
+        <button class="quiet" id="resume" hidden disabled>继续未完成批次</button>
+        <button class="quiet" id="stop" hidden disabled>停止</button>
+        <div class="health" id="health"><span class="dot" aria-hidden="true"></span><span id="health-text">正在连接…</span></div>
       </div>
-      <div class="f">
-        <label>每批最多行数 <small>1–100</small></label>
-        <input type="number" id="f-max" value="40" min="1" max="100">
+      <div class="report-time">
+        <span class="time-label">资料截止时间</span>
+        <label><span class="sr-only">报表日期</span><input type="date" id="f-date" required></label>
+        <label><span class="sr-only">报表时间</span><input type="time" id="f-time" required></label>
+        <label><span class="sr-only">报表时区</span><select id="f-timezone"><option value="local">本机时区</option><option value="Asia/Shanghai">北京时间 UTC+08:00</option><option value="UTC">UTC</option></select></label>
+        <button class="quiet" type="button" id="use-now">使用当前时间</button>
+        <span class="time-hint">修改后重新生成生效</span>
       </div>
-      <div class="f full">
-        <label>行业批次</label>
-        <div class="checks">
-          <label><input type="checkbox" value="P0" checked> P0 营养保健</label>
-          <label><input type="checkbox" value="P1" checked> P1 受控环境</label>
-          <label><input type="checkbox" value="P2" checked> P2 延伸工业</label>
+      <details class="skill-editor">
+        <summary>编辑 Skill 说明 <span id="skill-state">默认说明</span></summary>
+        <label class="sr-only" for="f-skill">本次生成使用的 Skill 说明</label>
+        <textarea id="f-skill" rows="14" maxlength="30000" spellcheck="false" placeholder="输入筛查范围、判断口径和输出要求"></textarea>
+        <div class="skill-actions"><button class="quiet" type="button" id="save-skill">保存到此浏览器</button><button class="quiet" type="button" id="reset-skill">恢复默认说明</button><span>本次生成使用编辑框中的说明；28 列结构保持不变。</span></div>
+      </details>
+      <details class="settings">
+        <summary>筛查范围与更多设置<span>默认全部行业、美国全境</span></summary>
+        <div class="settings-grid">
+          <fieldset class="industry"><legend>行业范围</legend>
+            <div class="checks">
+              <label><input type="checkbox" value="P0" checked> 营养保健</label>
+              <label><input type="checkbox" value="P1" checked> 医药 / 电子</label>
+              <label><input type="checkbox" value="P2" checked> 其他工业</label>
+            </div>
+          </fieldset>
+          <label class="field" for="f-states">州范围<input type="text" id="f-states" placeholder="全部；或填写 TX, CA"></label>
+          <label class="field" for="f-max">每个行业最多记录数<input type="number" id="f-max" value="40" min="1" max="100"></label>
+          <label class="field" for="f-terms">补充检索词<input type="text" id="f-terms" placeholder="最多 4 个，以逗号分隔"></label>
         </div>
-      </div>
-      <div class="f full">
-        <label>覆盖范围 <small>留空 = 美国 50 州及 DC</small></label>
-        <input type="text" id="f-states" placeholder="如 TX, CA, NV（逗号分隔，可留空）">
-      </div>
-      <div class="f full">
-        <label>补充检索词 <small>可选，逗号分隔，最多 4 个</small></label>
-        <input type="text" id="f-terms" placeholder="如 集团名, 子公司名, cleanroom permit">
-      </div>
-    </div>
-    <div class="actions">
-      <button class="primary" id="start">开始运行</button>
-      <button class="ghost" id="stop" disabled>停止</button>
-      <button class="ghost" id="clear">清空结果</button>
+      </details>
     </div>
   </section>
 
-  <section class="card">
-    <h2><span class="num">2</span>进度</h2>
+  <section class="report" aria-label="在线报表">
+    <div class="report-heading">
+      <div class="report-title"><span class="sheet-mark" aria-hidden="true">▦</span><div><h2>美国全量筛查</h2><p id="report-meta">28 列完整台账</p></div></div>
+      <div class="downloads">
+        <button class="primary" id="dl-xlsx" disabled>下载完整 Excel</button>
+        <details class="export-menu"><summary>更多 <span aria-hidden="true">⌄</span></summary><div class="export-options">
+          <button id="dl-csv" disabled>下载 CSV</button>
+          <button id="dl-zip" disabled>下载 ZIP 归档</button>
+          <button id="dl-summary" disabled>下载筛查摘要</button>
+          <button class="clear-result" id="clear">清空结果</button>
+        </div></details>
+      </div>
+    </div>
+
+    <div class="table-toolbar">
+      <label class="search-field"><span class="sr-only">搜索全部 28 列</span><input type="search" id="table-search" placeholder="搜索集团、项目、地点或任意内容"></label>
+      <label><span class="sr-only">筛选行业</span><select id="table-tier"><option value="">全部行业</option><option value="P0">P0 营养保健</option><option value="P1">P1 医药 / 电子</option><option value="P2">P2 其他工业</option></select></label>
+      <label><span class="sr-only">筛选状态</span><select id="table-status"><option value="">全部状态</option></select></label>
+      <button class="quiet reset-filter" id="table-reset" hidden>重置筛选</button>
+      <span class="row-count" id="visible-count" aria-live="polite">0 条记录</span>
+    </div>
+    <div class="sheet" id="preview" tabindex="0" role="region" aria-label="完整 28 列台账，可横向和纵向滚动"></div>
+    <div class="sheet-footer"><span><b id="count">0</b> <span id="result-note">条记录 · 等待生成</span></span><span>左右滚动查看全部 28 列 · 筛选不改变下载内容</span></div>
+  </section>
+
+  <div class="status-line"><div class="status" id="status" role="status" aria-live="polite">确认生成后，报表将显示在上方。</div></div>
+  <details class="run-details">
+    <summary>生成详情与报表摘要</summary>
     <div class="track" id="track"></div>
-    <div class="status" id="status">等待启动。</div>
-    <details class="log">
-      <summary>覆盖日志 / 告警</summary>
-      <div class="logbox" id="logbox"></div>
-    </details>
-  </section>
-
-  <section class="card">
-    <h2><span class="num">3</span>下载文件</h2>
-    <div class="result"><b id="count">0</b><span id="result-note">条记录 · 运行后生成文件</span></div>
-    <div class="downloads">
-      <button class="primary" id="dl-csv" disabled>下载 28 列 CSV</button>
-      <button class="ghost" id="dl-summary" disabled>下载筛查摘要</button>
-    </div>
-    <div class="preview" id="preview"></div>
-  </section>
-
-  <footer>us-construction-list · 产出为候选线索，仍须按 SKILL.md 第 4/9 节人工复核</footer>
-</div>
+    <div class="logbox" id="logbox"></div>
+    <details><summary>查看中文摘要</summary><pre id="report-summary"></pre></details>
+  </details>
+  <footer>公开资料候选线索 · 项目事实与联系方式仍需回原文核验</footer>
+</main>
 <script src="assets/bundle.js"></script>
+<script src="assets/reports.js"></script>
 <script src="assets/simple.js"></script>
 </body>
 </html>
