@@ -32,7 +32,7 @@
     $('#skill-state').textContent=text===(window.SKILL_MD||'')?'默认说明':'已载入本机说明';
   }
   function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');}
-  function status(text,kind){$('#status').textContent=text;$('#status').className='status'+(kind?' '+kind:'');}
+  function status(text,kind){$('#status').textContent=text;$('#status').className='status'+(kind?' '+kind:'');$('#copy-error').hidden=kind!=='err';$('#copy-error').textContent='复制错误信息';}
   function save(){
     try{sessionStorage.setItem(STORE,JSON.stringify(state));}
     catch(e){status('本次结果未能保存到浏览器会话，请及时下载。','warn');}
@@ -43,6 +43,9 @@
       if(!old||!Array.isArray(old.rows)||!Array.isArray(old.done))return;
       Object.assign(state,old,{running:false,stop:false,active:''});
       ['logs','warns','coverage'].forEach(function(k){if(!Array.isArray(state[k]))state[k]=[];});
+      state.warns=state.warns.map(function(w){return String(w).replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[API Key 已隐藏]');});
+      if(state.lastError)state.lastError=String(state.lastError).replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[API Key 已隐藏]');
+      if(!state.lastError&&state.done.some(function(d){return d.error;}))state.lastError=state.warns[state.warns.length-1]||'上次生成失败，请查看详细日志。';
       if(!state.jobs||typeof state.jobs!=='object')state.jobs={};
       if(old.running){state.complete=false;state.warns.push('上次页面在运行中关闭；可继续未完成批次。');}
     }catch(e){/* Storage is optional. */}
@@ -123,8 +126,9 @@
       var h=await res.json();backendReady=h.ready===true;
       if(Number.isInteger(h.maxRows)&&h.maxRows>0){$('#f-max').max=h.maxRows;if(Number($('#f-max').value)>h.maxRows)$('#f-max').value=String(h.maxRows);}
       $('#health').className='health '+(backendReady?'ready':'bad');
-      $('#health-text').textContent=backendReady?'可以生成报表':'服务尚未就绪';
+      $('#health-text').textContent=backendReady?'接口配置已填写':'服务尚未就绪';
       if(!backendReady)status('后端配置不完整，请配置并重新部署后刷新。','err');
+      else if(!state.running&&state.lastError){status('生成失败：'+state.lastError,'err');$('#run-details').open=true;}
       else if(!state.config)status('选择范围后，点击「确认生成报表」。');
     }catch(e){
       backendReady=false;$('#health').className='health bad';$('#health-text').textContent='服务未连接';
@@ -160,7 +164,7 @@
     }catch(e){status(e.message,'err');return;}
     try{sessionStorage.setItem(TOKEN,token);}catch(e){/* optional */}
     if(!resume){resetFilters();Object.assign(state,{rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:cfg,skillInstructions:cfg.skillInstructions,complete:false,startedAt:new Date().toISOString(),finishedAt:'',reportDate:cfg.reportDate,reportTime:cfg.reportTime,cutoff:cfg.cutoffDisplay,states:cfg.states.join('、')||'美国 50 州及 DC'});}
-    state.running=true;state.stop=false;state.finishedAt='';save();render();
+    state.running=true;state.stop=false;state.finishedAt='';state.lastError='';save();render();
     try{
       for(var i=0;i<cfg.tiers.length;i++){
         if(state.stop)break;
@@ -193,14 +197,16 @@
           (data.warnings||[]).forEach(function(w){state.warns.push('['+tier+'] '+w);});
         }catch(e){
           state.done.push({batch:tier,rows:0,error:true});
-          state.warns.push('['+tier+'] '+(state.stop?'用户停止：本批未完成':e.name==='AbortError'?'请求超时；本批未完成':e.message));break;
+          state.lastError='['+tier+'] '+(state.stop?'用户停止：本批未完成':e.name==='AbortError'?'请求超时；本批未完成':e.message);
+          state.warns.push(state.lastError);break;
         }finally{clearTimeout(timer);controller=null;save();render();}
       }
     }finally{
       state.running=false;state.active='';state.finishedAt=new Date().toISOString();
       state.complete=cfg.tiers.every(function(t){return state.done.some(function(d){return d.batch===t&&!d.error;});});
       save();render();
-      status(state.complete?'报表生成完成，共 '+state.rows.length+' 条记录。可下载 Excel、CSV 或 ZIP。':'生成未完成，已保留 '+state.rows.length+' 条记录。可下载部分结果，或继续未完成批次。',state.complete?'ok':'warn');
+      if(state.lastError&&!state.stop){status('生成失败：'+state.lastError,'err');$('#run-details').open=true;}
+      else status(state.complete?'报表生成完成，共 '+state.rows.length+' 条记录。可下载 Excel、CSV 或 ZIP。':'生成未完成，已保留 '+state.rows.length+' 条记录。可下载部分结果，或继续未完成批次。',state.complete?'ok':'warn');
     }
   }
   function pause(ms,signal){
@@ -233,6 +239,10 @@
   $('#table-status').innerHTML='<option value="">全部状态</option>'+(window.SPEC.statuses||[]).map(function(s){return '<option value="'+esc(s.name)+'">'+esc(s.name)+'</option>';}).join('');
   try{$('#f-token').value=sessionStorage.getItem(TOKEN)||'';}catch(e){/* optional */}
   $('#start').addEventListener('click',function(){run(false);});
+  $('#copy-error').addEventListener('click',async function(){
+    try{await navigator.clipboard.writeText($('#status').textContent);$('#copy-error').textContent='已复制';}
+    catch(e){$('#copy-error').textContent='请选中红色提示文字复制';}
+  });
   $('#resume').addEventListener('click',function(){run(true);});
   $('#stop').addEventListener('click',stopRun);
   $('#use-now').addEventListener('click',setCurrentTime);
@@ -247,7 +257,7 @@
   $('#clear').addEventListener('click',function(){
     if(state.running||state.cancelling||previewData)return;
     resetFilters();
-    Object.assign(state,{rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,startedAt:'',finishedAt:'',cutoff:'',states:'',reportDate:'',reportTime:'',skillInstructions:''});
+    Object.assign(state,{rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,startedAt:'',finishedAt:'',cutoff:'',states:'',reportDate:'',reportTime:'',skillInstructions:'',lastError:''});
     save();render();status('已清空，可以重新确认生成。');
   });
   ['csv','xlsx','zip','summary'].forEach(function(kind){$('#dl-'+kind).addEventListener('click',function(){

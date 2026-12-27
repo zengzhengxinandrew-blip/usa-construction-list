@@ -191,3 +191,12 @@ test('stop sends cancellation for a saved OpenAI task',async()=>{
   await h.elements.stop.events.click();await running;
   assert.equal(calls.filter(c=>c.action==='cancel').length,1);assert.equal(h.app.state.running,false);assert.equal(h.app.state.cancelling,false);assert.equal(h.app.state.jobs.P0,undefined);
 });
+test('failed run keeps the specific cause visible and restores it without another API call',async()=>{
+  const storage=new Map(),message='OpenAI HTTP 400：参数 text.format 不受支持';
+  const h=harness(async url=>url.includes('health')?health():Response.json({error:message},{status:502}),storage);await h.ready();h.elements['f-token'].value='secret';await h.app.run(false);
+  assert.ok(h.elements.status.textContent.includes(message));assert.equal(h.elements.status.className,'status err');assert.equal(h.elements['run-details'].open,true);
+  let calls=0;const restored=harness(async url=>{if(!url.includes('health'))calls++;return health();},storage);await restored.ready();
+  assert.ok(restored.elements.status.textContent.includes(message));assert.equal(calls,0);
+  let copied='';restored.context.navigator={clipboard:{writeText:async text=>{copied=text;}}};
+  await restored.elements['copy-error'].events.click();assert.equal(copied,restored.elements.status.textContent);assert.equal(restored.elements['copy-error'].textContent,'已复制');
+});

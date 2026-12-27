@@ -30,7 +30,7 @@ const TIER_TERMS = {
 const SECURITY_HEADERS={'X-Content-Type-Options':'nosniff','X-Frame-Options':'SAMEORIGIN','Referrer-Policy':'strict-origin-when-cross-origin','Permissions-Policy':'geolocation=(), microphone=(), camera=()'};
 const US_STATES=new Set('AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY DC'.split(' '));
 const API='https://api.openai.com/v1/responses';
-const APP_VERSION='20261227-openai-reports-3';
+const APP_VERSION='20261227-openai-reports-4-diagnostics';
 function json(body,status=200){return new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...SECURITY_HEADERS}});}
 function today(){return new Date().toISOString().slice(0,10);}
 function limit(value,fallback,min,max){const n=Number(value);return Number.isInteger(n)&&n>=min&&n<=max?n:fallback;}
@@ -39,11 +39,26 @@ function model(env){return env.OPENAI_MODEL||'gpt-6.3-astra';}
 function safeEqual(a,b){if(typeof a!=='string'||typeof b!=='string'||a.length!==b.length)return false;let x=0;for(let i=0;i<a.length;i++)x|=a.charCodeAt(i)^b.charCodeAt(i);return x===0;}
 function normUrl(value){try{const u=new URL(String(value).trim());if(!['http:','https:'].includes(u.protocol)||u.username||u.password)return '';['utm_source','utm_medium','utm_campaign','utm_term','utm_content','fbclid','gclid'].forEach(k=>u.searchParams.delete(k));u.hash='';return u.href;}catch{return '';}}
 async function fingerprint(cfg){const data=new TextEncoder().encode(JSON.stringify(cfg));const hash=await crypto.subtle.digest('SHA-256',data);return Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('');}
+function safeDiagnostic(value,env,max=500){
+  let text=typeof value==='string'?value:'';
+  for(const secret of [env.OPENAI_API_KEY,typeof env.OPENAI_API_KEY==='string'?env.OPENAI_API_KEY.trim():'',env.SCREEN_TOKEN])if(typeof secret==='string'&&secret.length>=4)text=text.split(secret).join('[已隐藏]');
+  return text.replace(/\bsk-[A-Za-z0-9_-]{6,}/g,'[API Key 已隐藏]').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g,'').slice(0,max);
+}
+function apiFailure(env,status,detail={},requestId='',suffix=''){
+  const code=safeDiagnostic(detail.code,env,100),param=safeDiagnostic(detail.param,env,120),message=safeDiagnostic(detail.message,env);
+  const missingResponse=status===404&&!!suffix;
+  const summary=missingResponse?'OpenAI 后台任务不存在或已过期，请重新生成。':status===404||code==='model_not_found'?'当前 OpenAI 模型不存在或你的项目没有访问权限，请检查 OPENAI_MODEL。':status===401?'OpenAI API Key 无效，请核对 Cloudflare 中的 OPENAI_API_KEY。':status===403?'OpenAI 项目权限不足，请检查项目及模型权限。':status===429&&code==='insufficient_quota'?'OpenAI API 可用额度不足，请检查 API 账户余额和计费设置。':status===429?'OpenAI 调用受到额度或速率限制，请查看以下具体原因。':status===400?'OpenAI 拒绝了请求参数，请查看以下具体原因。':status?'OpenAI 服务返回 HTTP '+status+'。':'OpenAI 后台任务执行失败。';
+  const context=[status?'HTTP '+status:'',code?'代码 '+code:'',param?'参数 '+param:''].filter(Boolean).join(' · ');
+  const error=new Error(summary+(context?'\n'+context:'')+(message?'\n'+message:''));
+  error.httpStatus=status===429?429:502;error.restartRequired=status===404||!status;
+  error.diagnostics={provider:'openai',upstreamStatus:status||null,code:code||null,param:param||null,requestId:/^[A-Za-z0-9_-]{1,150}$/.test(requestId)?requestId:null};
+  return error;
+}
 async function openai(env,suffix,body){
-  const res=await fetch(API+suffix,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+env.OPENAI_API_KEY,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});
+  const res=await fetch(API+suffix,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+String(env.OPENAI_API_KEY||'').trim(),...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(30000)});
   if(!res.ok){
-    const msg=res.status===401||res.status===403?'OpenAI 密钥或项目权限不可用，请检查服务端配置。':res.status===429?'OpenAI 额度或调用速率受限，请检查 API 余额与限制。':res.status===404?'OpenAI 任务或模型不存在，请核对模型配置。':res.status===400?'OpenAI 拒绝请求，请确认所选模型支持 Responses、web_search、后台任务和结构化输出。':'OpenAI 服务返回 HTTP '+res.status+'，请稍后继续。';
-    const error=new Error(msg);error.httpStatus=res.status===429?429:502;error.restartRequired=res.status===404;throw error;
+    let detail={};try{const payload=await res.json();if(payload.error&&typeof payload.error==='object')detail=payload.error;}catch{}
+    throw apiFailure(env,res.status,detail,res.headers.get('x-request-id')||'',suffix);
   }
   return res.json();
 }
@@ -220,7 +235,8 @@ async function handleScreen(request,env){
     });
   }
   if(['queued','in_progress'].includes(response.status))return json({ok:true,pending:true,responseId:response.id,status:response.status,retryAfterMs:2500},202);
-  if(response.status!=='completed')return json({error:response.status==='incomplete'?'OpenAI 输出未完成，请减少每批行数或提高输出上限后重新生成。':'OpenAI 任务已取消或失败，可继续未完成批次。',restartRequired:true},502);
+  if(response.status==='failed')throw apiFailure(env,0,response.error||{});
+  if(response.status!=='completed')return json({error:response.status==='incomplete'?'OpenAI 输出未完成，请减少每批行数或提高输出上限后重新生成。'+(response.incomplete_details?.reason?'原因：'+safeDiagnostic(response.incomplete_details.reason,env,120):''):'OpenAI 任务已取消，可继续未完成批次。',restartRequired:true},502);
   let result;
   try{result=parseResult(response);}catch(e){e.restartRequired=true;throw e;}
   const allowed=new Set(result.sources.map(s=>normUrl(s.url)));
@@ -237,7 +253,7 @@ export default {async fetch(request,env={}){
   const url=new URL(request.url);
   if(url.pathname==='/api/health'&&request.method==='GET')return handleHealth(env);
   if(url.pathname==='/api/screen'&&request.method==='POST'){
-    try{return await handleScreen(request,env);}catch(e){return json({error:e.name==='TimeoutError'?'OpenAI 请求超时；若已有任务编号，可继续查询原任务。':e.message||'服务执行失败',...(e.restartRequired?{restartRequired:true}:{})},e.httpStatus||502);}
+    try{return await handleScreen(request,env);}catch(e){return json({error:e.name==='TimeoutError'?'OpenAI 请求超时；若已有任务编号，可继续查询原任务。':safeDiagnostic(e.message,env,1000)||'服务执行失败',...(e.diagnostics?{diagnostics:e.diagnostics}:{}),...(e.restartRequired?{restartRequired:true}:{})},e.httpStatus||502);}
   }
   if(url.pathname.startsWith('/api/'))return json({error:'Not found'},404);
   if(env.ASSETS){const res=await env.ASSETS.fetch(request),copy=new Response(res.body,res);for(const [key,value]of Object.entries(SECURITY_HEADERS))copy.headers.set(key,value);return copy;}

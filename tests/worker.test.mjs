@@ -107,3 +107,24 @@ test('static assets retain security headers',async()=>{
   const res=await worker.fetch(new Request('https://test.invalid/'),{ASSETS:{fetch:async()=>new Response('html')}});
   assert.equal(await res.text(),'html');assert.equal(res.headers.get('X-Content-Type-Options'),'nosniff');
 });
+test('OpenAI parameter error preserves safe code, parameter and request ID',async()=>withAPI(async()=>{
+  const res=await worker.fetch(request(),env()),data=await res.json();
+  assert.equal(res.status,502);assert.ok(data.error.includes('HTTP 400'));assert.ok(data.error.includes('text.format'));
+  assert.ok(data.error.includes('unsupported with this model'));assert.equal(data.diagnostics.code,'unsupported_value');assert.equal(data.diagnostics.requestId,'req_diagnostic_123');
+},()=>Response.json({error:{code:'unsupported_value',param:'text.format',message:'The parameter is unsupported with this model.'}},{status:400,headers:{'x-request-id':'req_diagnostic_123'}})));
+test('model access and API balance failures have distinct actionable descriptions',async()=>{
+  for(const [status,code,expected]of [[404,'model_not_found','OPENAI_MODEL'],[429,'insufficient_quota','余额']])await withAPI(async()=>{
+    const data=await(await worker.fetch(request(),env())).json();assert.ok(data.error.includes(expected));assert.equal(data.diagnostics.code,code);
+  },()=>Response.json({error:{code,message:'test'}},{status}));
+});
+test('error fields and thrown transport errors redact the configured API key',async()=>{
+  await withAPI(async()=>{
+    const text=await(await worker.fetch(request(),env())).text();assert.equal(text.includes('api-test-key'),false);assert.equal(text.includes('sk-proj-sensitive123456'),false);assert.ok(text.includes('已隐藏'));
+  },()=>Response.json({error:{message:'Incorrect api-test-key / sk-proj-sensitive123456',code:'api-test-key',param:'api-test-key'}},{status:401}));
+  await withAPI(async()=>{
+    const text=await(await worker.fetch(request(),env())).text();assert.equal(text.includes('api-test-key'),false);
+  },()=>{throw new Error('Header included api-test-key');});
+});
+test('failed background task exposes the reported cause and allows restart',async()=>withAPI(async()=>{
+  const data=await(await worker.fetch(request(),env())).json();assert.ok(data.error.includes('server_error'));assert.ok(data.error.includes('service unavailable'));assert.equal(data.restartRequired,true);
+},(call,metadata)=>Response.json({id:'resp_test_123',status:'failed',metadata,error:{code:'server_error',message:'service unavailable'}})));
