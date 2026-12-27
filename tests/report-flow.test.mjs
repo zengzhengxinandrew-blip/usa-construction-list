@@ -90,6 +90,18 @@ test('stop button stays beside confirmation and is disabled before any run',asyn
   const h=harness(async()=>health());await h.ready();assert.equal(h.elements.stop.hidden,false);assert.equal(h.elements.stop.disabled,true);assert.equal(h.elements.stop.textContent,'停止生成');
   assert.ok(read('index.html').indexOf('id="stop"')<read('index.html').indexOf('id="resume"'));
 });
+test('progress represents completed industries and never fabricates unfinished percentages',async()=>{
+  const pending=new Map(),h=harness(async(url,opts)=>{if(url.includes('health'))return health();const tier=JSON.parse(opts.body).batch;return new Promise(resolve=>pending.set(tier,()=>resolve(api([sample(tier,tier)]))));});
+  await h.ready();assert.equal(h.elements['run-progress'].hidden,true);h.elements['f-token'].value='secret';const running=h.app.run(false);await h.ready();
+  assert.equal(h.elements['run-progress-bar'].value,0);assert.equal(h.elements['run-progress-bar'].max,3);assert.equal(h.elements['run-progress-ratio'].textContent,'0 / 3 · 0%');
+  pending.get('P0')();await h.ready();assert.equal(h.elements['run-progress-bar'].value,1);assert.equal(h.elements['run-progress-ratio'].textContent,'1 / 3 · 33%');
+  pending.get('P1')();await h.ready();pending.get('P2')();await running;assert.equal(h.elements['run-progress-bar'].value,3);assert.equal(h.elements['run-progress-title'].textContent,'报表生成完成');assert.equal(h.elements['run-progress-ratio'].textContent,'3 / 3 · 100%');
+});
+test('failed industry leaves progress below 100 percent and preserves results after refresh',async()=>{
+  const storage=new Map(),h=harness(async(url,opts)=>url.includes('health')?health():JSON.parse(opts.body).batch==='P1'?Response.json({error:'failed'},{status:502}):api([sample(JSON.parse(opts.body).batch,JSON.parse(opts.body).batch)]),storage);
+  await h.ready();h.elements['f-token'].value='secret';await h.app.run(false);assert.equal(h.elements['run-progress-ratio'].textContent,'2 / 3 · 67%');assert.equal(h.elements['run-progress-title'].textContent,'任务未完成');
+  const restored=harness(async()=>health(),storage);await restored.ready();assert.equal(restored.elements['run-progress-bar'].value,2);assert.equal(restored.app.state.rows.length,2);assert.equal(restored.elements['dl-xlsx'].disabled,false);
+});
 test('fresh browser automatically displays latest cloud report and enables download without generation',async()=>{
   const snapshot=cloudSnapshot(),calls=[],h=harness(async url=>{
     calls.push(url);if(url.includes('health'))return Response.json({ready:true,cloudHistory:true});if(url.includes('?'))return cloudList(snapshot);return Response.json({ok:true,snapshot});

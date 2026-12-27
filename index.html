@@ -24,6 +24,13 @@
         <button class="quiet" id="resume" hidden disabled>继续未完成批次</button>
         <div class="health" id="health"><span class="dot" aria-hidden="true"></span><span id="health-text">正在连接…</span></div>
       </div>
+      <section class="task-progress" id="run-progress" aria-labelledby="run-progress-title" hidden>
+        <div class="progress-heading"><strong id="run-progress-title">任务进度</strong><span id="run-progress-ratio">0 / 0 · 0%</span></div>
+        <progress id="run-progress-bar" value="0" max="1" aria-labelledby="run-progress-title" aria-describedby="run-progress-note"></progress>
+        <p id="run-progress-note" role="status" aria-live="polite">等待开始</p>
+        <div class="progress-batches" id="run-progress-batches"></div>
+        <span class="progress-hint">进度按已完成行业计算，检索过程中保持当前比例。</span>
+      </section>
       <div class="report-time">
         <span class="time-label">资料截止时间</span>
         <label><span class="sr-only">报表日期</span><input type="date" id="f-date" required></label>

@@ -25,6 +25,8 @@ export class TaskStore {
   save(s){
     const now=new Date().toISOString();
     s.taskId=s.taskId||s.id;
+    s.progress=s.progress||{};s.readyJobs=s.readyJobs||{};
+    s.stopPending=!!s.stop&&(this.busy(s.taskId)||Object.keys(s.jobs||{}).length>0);
     const status=s.complete?'completed':s.stop?'stopped':this.busy(s.taskId)||Object.keys(s.jobs||{}).length?'running':s.lastError?'failed':'pending';
     s.running=status==='running';s.cancelling=false;
     this.transaction(()=>{this.write(s.taskId,s);this.sql.exec('UPDATE tasks SET updated_at=?,status=?,row_count=? WHERE id=? AND deleted_at IS NULL',now,status,s.rows.length,s.taskId);});
@@ -38,7 +40,7 @@ export class TaskStore {
     if(!Number.isInteger(c.maxRows)||c.maxRows<1||c.maxRows>100||!Array.isArray(c.states)||!Array.isArray(c.extraTerms))throw fail('任务范围无效。');
     const config=Object.fromEntries(['tiers','states','extraTerms','maxRows','concurrency','skillInstructions','cutoff','timezone','cutoffZone','reportDate','reportTime','cutoffDisplay'].filter(k=>c[k]!==undefined).map(k=>[k,c[k]]));
     const id=crypto.randomUUID(),now=new Date().toISOString();
-    const s={taskId:id,config,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},running:false,stop:false,complete:false,lastError:'',startedAt:now,finishedAt:'',reportDate:c.reportDate,reportTime:c.reportTime||'',cutoff:c.cutoffDisplay||c.cutoff,skillInstructions:c.skillInstructions,states:c.states.join('、')||'美国 50 州及 DC'};
+    const s={taskId:id,config,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},readyJobs:{},progress:{},running:false,stop:false,complete:false,lastError:'',startedAt:now,finishedAt:'',reportDate:c.reportDate,reportTime:c.reportTime||'',cutoff:c.cutoffDisplay||c.cutoff,skillInstructions:c.skillInstructions,states:c.states.join('、')||'美国 50 州及 DC'};
     this.transaction(()=>{this.sql.exec('INSERT INTO tasks(id,created_at,updated_at,report_date,status,tiers) VALUES(?,?,?,?,?,?)',id,now,now,c.reportDate,'pending',c.tiers.join('、'));this.write(id,s);});
     return s;
   }
@@ -54,14 +56,17 @@ export class TaskStore {
   list(url){
     this.cleanup();const f=this.filter(Object.fromEntries(url.searchParams));
     const page=Math.max(0,Math.min(100000,Math.floor(Number(url.searchParams.get('page'))||0))),size=10;
-    const tasks=this.rows('SELECT id,created_at,updated_at,report_date,status,row_count,tiers FROM tasks WHERE '+f.where+' ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?',...f.args,size,page*size);
+    const tasks=this.rows("SELECT id,created_at,updated_at,report_date,status,row_count,tiers,(SELECT COUNT(*) FROM batches b WHERE b.task_id=tasks.id AND b.status='completed') AS completed_count FROM tasks WHERE "+f.where+' ORDER BY created_at DESC,rowid DESC LIMIT ? OFFSET ?',...f.args,size,page*size);
     tasks.forEach(t=>{if(t.status==='running'&&Date.now()-Date.parse(t.updated_at)>90000)t.status='pending';});
     return {ok:true,tasks,total:this.rows('SELECT COUNT(*) AS n FROM tasks WHERE '+f.where,...f.args)[0].n,page,pageSize:size,canUndo:!!this.rows('SELECT id FROM tasks WHERE deleted_at IS NOT NULL LIMIT 1').length};
   }
-  remove(body){
+  async remove(body){
     let tasks;
     if(body.ids){if(!Array.isArray(body.ids)||!body.ids.length||body.ids.length>100||body.ids.some(id=>!ID.test(id)))throw fail('删除任务编号无效。');tasks=body.ids.map(id=>this.meta(id));}
     else{if(!body.from&&!body.to)throw fail('请先选择要删除的报表日期。');const f=this.filter(body);tasks=this.rows('SELECT * FROM tasks WHERE '+f.where,...f.args);}
+    // Stopped tasks may retain IDs for responses that have already finished.
+    // Reconcile them before applying the active-task deletion guard.
+    await Promise.all(tasks.filter(t=>!this.busy(t.id)).map(async t=>{const s=this.snapshot(t.id);if(s.stop)await Promise.allSettled(Object.entries(s.jobs||{}).map(([tier,id])=>this.cancelOne(t.id,tier,id)));}));
     const now=Date.now(),batch=crypto.randomUUID();let deleted=0,blocked=0;
     this.transaction(()=>{for(const t of tasks){const s=this.snapshot(t.id);if(this.busy(t.id)||Object.keys(s.jobs||{}).length){blocked++;continue;}this.sql.exec('UPDATE tasks SET deleted_at=?,delete_batch=? WHERE id=?',now,batch,t.id);deleted++;}});
     return {ok:true,deleted,blocked};
@@ -79,10 +84,17 @@ export class TaskStore {
   async cancelOne(id,tier,responseId){
     const s=this.snapshot(id),res=await this.provider(s.config,tier,responseId,'cancel'),data=await res.json();
     const latest=this.snapshot(id);
-    if(res.ok&&data.cancelled&&latest.jobs[tier]===responseId){delete latest.jobs[tier];this.sql.exec("UPDATE batches SET status='cancelled',response_id=NULL,lease_until=0 WHERE task_id=? AND tier=? AND response_id=?",id,tier,responseId);}
-    else if(!res.ok&&data.restartRequired&&latest.jobs[tier]===responseId){delete latest.jobs[tier];this.sql.exec("UPDATE batches SET status='failed',response_id=NULL,lease_until=0 WHERE task_id=? AND tier=? AND response_id=?",id,tier,responseId);}
+    latest.progress=latest.progress||{};latest.readyJobs=latest.readyJobs||{};
+    if(res.ok&&(data.cancelled||['completed','failed','incomplete','cancelled'].includes(data.status))&&latest.jobs[tier]===responseId){
+      delete latest.jobs[tier];
+      const ready=data.status==='completed';
+      if(ready)latest.readyJobs[tier]=responseId;else delete latest.readyJobs[tier];
+      latest.progress[tier]=ready?'ready':'stopped';
+      this.sql.exec('UPDATE batches SET status=?,response_id=?,lease_until=0 WHERE task_id=? AND tier=? AND response_id=?',ready?'ready':'cancelled',ready?responseId:null,id,tier,responseId);
+    }
+    else if(!res.ok&&data.restartRequired&&latest.jobs[tier]===responseId){delete latest.jobs[tier];delete latest.readyJobs[tier];latest.progress[tier]='stopped';this.sql.exec("UPDATE batches SET status='failed',response_id=NULL,lease_until=0 WHERE task_id=? AND tier=? AND response_id=?",id,tier,responseId);}
     else if(!res.ok)latest.warns.push('['+tier+'] 未确认后台取消：'+(data.error||'接口错误'));
-    this.save(latest);return res.ok&&data.cancelled;
+    this.save(latest);return !latest.jobs[tier];
   }
   async stop(id){
     const s=this.snapshot(id);s.stop=true;s.running=false;s.finishedAt=new Date().toISOString();this.save(s);
@@ -102,19 +114,23 @@ export class TaskStore {
       this.sql.exec("UPDATE batches SET status='unknown',lease_until=0 WHERE task_id=? AND tier=?",id,tier);this.save(s);
       return this.h.json({error:s.lastError},409);
     }
-    const responseId=prior?.response_id||s.jobs[tier];
+    const responseId=prior?.response_id||s.jobs[tier]||s.readyJobs?.[tier];
     this.sql.exec('INSERT INTO batches(task_id,tier,status,response_id,lease_until) VALUES(?,?,?,?,?) ON CONFLICT(task_id,tier) DO UPDATE SET status=excluded.status,response_id=excluded.response_id,lease_until=excluded.lease_until',id,tier,responseId?'polling':'submitting',responseId||null,Date.now()+90000);
+    s.progress=s.progress||{};s.progress[tier]=responseId?'processing':'submitting';
     this.save(s);
     const res=await this.provider(s.config,tier,responseId),data=await res.json();
     const current=this.snapshot(id);
+    current.progress=current.progress||{};current.readyJobs=current.readyJobs||{};
     if(res.ok&&data.pending){
       current.jobs[tier]=data.responseId;
+      delete current.readyJobs[tier];current.progress[tier]=data.status==='queued'?'queued':'processing';
       this.sql.exec("UPDATE batches SET status='pending',response_id=?,lease_until=0 WHERE task_id=? AND tier=?",data.responseId,id,tier);this.save(current);
       if(current.stop){await this.cancelOne(id,tier,data.responseId);return this.h.json({error:'任务已停止。',taskStopped:true},409);}
       return this.h.json(data,res.status);
     }
     if(res.ok){
       this.sql.exec("UPDATE batches SET status='completed',response_id=NULL,lease_until=0 WHERE task_id=? AND tier=?",id,tier);delete current.jobs[tier];
+      delete current.readyJobs[tier];current.progress[tier]='completed';
       const tiers=current.config.tiers,identity=r=>JSON.stringify(['集团','美国主体或项目','位置或范围'].map(k=>String(r[k]||'').trim().toLowerCase()));
       const rows=new Map(current.rows.map(r=>[identity(r),r]));
       for(const r of data.rows){const key=identity(r),old=rows.get(key);if(!old||tiers.indexOf(r['层级'])<tiers.indexOf(old['层级']))rows.set(key,r);}
@@ -130,7 +146,8 @@ export class TaskStore {
     }
     const unknown=!responseId&&res.status===502&&!data.restartRequired&&(!data.diagnostics||!data.diagnostics.upstreamStatus);
     this.sql.exec('UPDATE batches SET status=?,response_id=?,lease_until=0 WHERE task_id=? AND tier=?',unknown?'unknown':'failed',data.restartRequired?null:responseId||null,id,tier);
-    if(data.restartRequired)delete current.jobs[tier];
+    if(data.restartRequired){delete current.jobs[tier];delete current.readyJobs[tier];}
+    current.progress[tier]='failed';
     current.done=current.done.filter(d=>d.batch!==tier);current.done.push({batch:tier,rows:0,error:true});
     current.lastError='['+tier+'] '+(data.error||'生成失败');current.warns.push(current.lastError);current.finishedAt=new Date().toISOString();this.save(current);
     return this.h.json(data,res.status);
@@ -148,7 +165,7 @@ export class TaskStore {
       if(!body||typeof body!=='object'||Array.isArray(body))throw fail('请求内容无效。');
       if(parts[0]==='screen')return await this.screen(body);
       if(request.method==='POST'&&parts.length===1)return this.h.json({ok:true,snapshot:this.create(body)},201);
-      if(request.method==='POST'&&parts[1]==='delete')return this.h.json(this.remove(body));
+      if(request.method==='POST'&&parts[1]==='delete')return this.h.json(await this.remove(body));
       if(request.method==='POST'&&parts[1]==='undo')return this.h.json(this.undo());
       if(request.method==='POST'&&parts[2]==='stop')return this.h.json({ok:true,snapshot:await this.stop(parts[1])});
       if(request.method==='POST'&&parts[2]==='resume')return this.h.json({ok:true,snapshot:this.resume(parts[1])});

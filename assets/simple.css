@@ -18,6 +18,14 @@ button:disabled{opacity:.42;cursor:not-allowed}
 .stop-button{border-color:var(--red);color:var(--red);background:white;font-weight:600}
 .stop-button:hover:not(:disabled),.delete-button:hover:not(:disabled){background:#fcf0ef}
 .stop-button:disabled{border-color:var(--line);color:var(--muted)}
+.task-progress{margin-top:16px;padding:14px 16px;background:var(--green-soft);border-radius:6px;border-left:3px solid var(--green)}
+.progress-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:13px}.progress-heading>span{font:12px var(--data);color:var(--green)}
+.task-progress progress{display:block;width:100%;height:8px;margin:11px 0;border:0;border-radius:8px;overflow:hidden;appearance:none;background:#d6e5de;accent-color:var(--green)}
+.task-progress progress::-webkit-progress-bar{background:#d6e5de}.task-progress progress::-webkit-progress-value{background:var(--green);border-radius:8px}.task-progress progress::-moz-progress-bar{background:var(--green)}
+.task-progress p{font-size:12px;margin:7px 0;color:var(--ink)}.progress-batches{display:flex;gap:8px;flex-wrap:wrap}.progress-batches span{border:1px solid #cfdfd6;background:white;border-radius:4px;padding:3px 8px;font-size:11px;color:var(--muted)}
+.progress-batches span.completed{color:var(--green);border-color:#9fc7b8}.progress-batches span.failed{color:var(--red);border-color:#dfb2ad}.progress-hint{display:block;color:var(--muted);font-size:10px;margin-top:8px}
+.task-progress.failed{border-left-color:var(--red)}.task-progress.stopped{border-left-color:var(--orange)}
+.history-progress{display:flex;align-items:center;gap:5px;font:11px var(--data);color:var(--muted)}.history-progress progress{width:65px;height:6px;accent-color:var(--green)}
 .delete-button{color:var(--red);font-size:12px;padding:7px 10px}
 .task-history{background:var(--paper);border:1px solid var(--line);border-radius:8px;margin-bottom:20px;padding:18px 20px}
 .history-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}

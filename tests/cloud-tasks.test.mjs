@@ -81,6 +81,38 @@ test('date filtering, soft delete and undo preserve tasks outside the selected r
 test('pending provider tasks are protected from deletion until cancelled or retrieved',async()=>upstream(async()=>{
   const h=setup(),s=await h.create();await h.call('screen',{taskId:s.taskId,batch:'P0'});const deleted=await(await h.call('/delete',{ids:[s.taskId]})).json();assert.equal(deleted.deleted,0);assert.equal(deleted.blocked,1);
 },({body})=>Response.json({id:'resp_pending_delete',status:'queued',metadata:body.metadata})));
+test('legacy stopped task with an already completed provider response can be deleted and restored',async()=>{
+  let original;
+  await upstream(async calls=>{
+    const h=setup(),s=await h.create();await h.call('screen',{taskId:s.taskId,batch:'P0'});
+    const stale=h.store.snapshot(s.taskId);stale.stop=true;h.store.save(stale);
+    const removed=await(await h.call('/delete',{ids:[s.taskId]})).json();assert.equal(removed.deleted,1);assert.equal(removed.blocked,0);
+    assert.equal(h.store.read(s.taskId).readyJobs.P0,'resp_finished_legacy');assert.equal((await h.call('/'+s.taskId)).status,404);
+    await h.call('/undo',{});await h.call('/'+s.taskId+'/resume',{});const result=await(await h.call('screen',{taskId:s.taskId,batch:'P0'})).json();assert.equal(result.rows.length,1);
+    assert.equal(calls.filter(c=>c.body?.background).length,1);
+  },({body})=>{if(body?.metadata){original=body;return Response.json({id:'resp_finished_legacy',status:'queued',metadata:body.metadata});}return Response.json({...output(original),id:'resp_finished_legacy'});});
+});
+test('stop recognizes terminal incomplete and failed statuses without retaining an active-job blocker',async()=>{
+  for(const terminal of ['incomplete','failed']){
+    let metadata;
+    await upstream(async()=>{
+      const h=setup(),s=await h.create();await h.call('screen',{taskId:s.taskId,batch:'P0'});const stopped=(await(await h.call('/'+s.taskId+'/stop',{})).json()).snapshot;
+      assert.deepEqual(stopped.jobs,{});assert.equal(stopped.stopPending,false);assert.equal((await(await h.call('/delete',{ids:[s.taskId]})).json()).deleted,1);
+    },({body})=>{if(body?.metadata){metadata=body.metadata;return Response.json({id:'resp_terminal',status:'queued',metadata});}return Response.json({id:'resp_terminal',status:terminal,metadata});});
+  }
+});
+test('unconfirmed cancellation retains delete protection and a truthful stopPending flag',async()=>{
+  let metadata;
+  await upstream(async()=>{
+    const h=setup(),s=await h.create();await h.call('screen',{taskId:s.taskId,batch:'P0'});const stopped=(await(await h.call('/'+s.taskId+'/stop',{})).json()).snapshot;assert.equal(stopped.stopPending,true);
+    const removed=await(await h.call('/delete',{ids:[s.taskId]})).json();assert.equal(removed.deleted,0);assert.equal(removed.blocked,1);
+  },({body})=>{if(body?.metadata){metadata=body.metadata;return Response.json({id:'resp_unconfirmed',status:'queued',metadata});}return Response.json({error:{code:'temporary_error',message:'Try again later'}},{status:503});});
+});
+test('cloud snapshot and list expose completed industry counts for progress restoration',async()=>upstream(async()=>{
+  const h=setup(),s=await h.create({...cfg,tiers:['P0','P1']});await h.call('screen',{taskId:s.taskId,batch:'P0'});
+  const saved=(await(await h.call('/'+s.taskId)).json()).snapshot;assert.equal(saved.progress.P0,'completed');assert.equal(saved.complete,false);assert.equal(saved.done.filter(d=>!d.error).length,1);
+  const list=await(await h.call('')).json();assert.equal(list.tasks[0].completed_count,1);
+}));
 test('expired deleted tasks are purged while recent deleted tasks remain recoverable',async()=>{
   const h=setup(),s=await h.create();await h.call('/delete',{ids:[s.taskId]});h.db.prepare('UPDATE tasks SET deleted_at=? WHERE id=?').run(Date.now()-8*86400000,s.taskId);await h.call('');assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM tasks').get().n,0);assert.equal(h.db.prepare('SELECT COUNT(*) AS n FROM chunks').get().n,0);
 });

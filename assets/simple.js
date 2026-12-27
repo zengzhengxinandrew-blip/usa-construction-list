@@ -6,7 +6,7 @@
   var $$=function(s){return Array.prototype.slice.call(document.querySelectorAll(s));};
   var state={running:false,stop:false,active:'',rows:[],done:[],logs:[],warns:[],coverage:[],config:null,complete:false};
   var controllers={}, activeTasks=[], backendReady=false;
-  var cloudHistory=false,historyBusy=false,historyPage=0,historyTotal=0,preparing=false;
+  var cloudHistory=false,historyBusy=false,historyDeleting=false,historyPage=0,historyTotal=0,preparing=false;
   var tableKey='', summaryKey='', searchRows=null, searchIndex=[];
   var previewData=window.REPORT_PREVIEW || null;
   var SKILL_STORE='us-skill-draft-v1';
@@ -37,13 +37,13 @@
   function historyNote(text,error){$('#history-note').textContent=text;$('#history-note').className='history-note'+(error?' err':'');}
   async function taskRequest(path,body){
     var token=$('#f-token').value.trim();if(!token)throw new Error('请先填写访问口令，再读取云端记录。');
-    var res=await fetch('api/tasks'+path,{method:body?'POST':'GET',headers:{'x-screen-token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(path.endsWith('/stop')?75000:30000)});
+    var res=await fetch('api/tasks'+path,{method:body?'POST':'GET',headers:{'x-screen-token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),cache:'no-store',signal:AbortSignal.timeout(path.endsWith('/stop')||path==='/delete'?75000:30000)});
     var data;try{data=await res.json();}catch(e){throw new Error('云端任务接口返回异常（HTTP '+res.status+'）。');}
     if(!res.ok||!data.ok)throw Object.assign(new Error(data.error||'云端任务操作失败'),{httpStatus:res.status});return data;
   }
   function applySnapshot(snapshot){
     Object.keys(state).forEach(function(k){delete state[k];});
-    Object.assign(state,{running:false,stop:false,active:'',rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,cancelling:false},snapshot||{},{running:false,cancelling:false,active:''});
+    Object.assign(state,{running:false,stop:false,active:'',rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},readyJobs:{},progress:{},config:null,complete:false,cancelling:false},snapshot||{},{running:false,cancelling:false,active:''});
     tableKey='';summaryKey='';searchRows=null;resetFilters();
     if(state.config){
       $('#f-date').value=state.config.reportDate;$('#f-time').value=state.config.reportTime||'00:00';$('#f-timezone').value=state.config.cutoffZone||'local';$('#f-skill').value=state.config.skillInstructions||window.SKILL_MD||'';$('#f-concurrency').value=String(state.config.concurrency||2);$('#skill-state').textContent='此任务使用的说明';
@@ -58,9 +58,10 @@
   function renderHistory(data){
     historyTotal=data.total||0;$('#history-count').textContent=historyTotal;
     var names={completed:'已完成',running:'执行中',pending:'待继续 / 取回',failed:'失败',stopped:'已停止'};
-    $('#history-list').innerHTML=data.tasks.length?'<table class="history-table"><thead><tr><th scope="col">报表日期 / 创建时间</th><th scope="col">行业</th><th scope="col">状态</th><th scope="col">记录数</th><th scope="col">操作</th></tr></thead><tbody>'+data.tasks.map(function(t){
+    $('#history-list').innerHTML=data.tasks.length?'<table class="history-table"><thead><tr><th scope="col">报表日期 / 创建时间</th><th scope="col">行业</th><th scope="col">状态</th><th scope="col">进度</th><th scope="col">记录数</th><th scope="col">操作</th></tr></thead><tbody>'+data.tasks.map(function(t){
       var disabled=state.running||state.cancelling||preparing;
-      return '<tr'+(t.id===state.taskId?' class="selected"':'')+'><td>'+esc(t.report_date)+'<small>'+esc(new Date(t.created_at).toLocaleString('zh-CN',{hour12:false}))+'</small></td><td>'+esc(t.tiers)+'</td><td><span class="history-status '+esc(t.status)+'">'+esc(names[t.status]||'待继续')+'</span></td><td>'+t.row_count+'</td><td>'+['view','download','delete'].map(function(action){return '<button class="'+(action==='delete'?'quiet delete-button':'quiet')+'" data-task-action="'+action+'" data-task-id="'+esc(t.id)+'"'+(disabled&&action!=='download'?' disabled':'')+'>'+({view:'查看',download:'下载 Excel',delete:'删除'}[action])+'</button>';}).join('')+'</td></tr>';
+      var total=String(t.tiers||'').split('、').filter(Boolean).length||1,completed=t.status==='completed'?total:Math.min(total,Math.max(0,Number(t.completed_count)||0));
+      return '<tr'+(t.id===state.taskId?' class="selected"':'')+'><td>'+esc(t.report_date)+'<small>'+esc(new Date(t.created_at).toLocaleString('zh-CN',{hour12:false}))+'</small></td><td>'+esc(t.tiers)+'</td><td><span class="history-status '+esc(t.status)+'">'+esc(names[t.status]||'待继续')+'</span></td><td><span class="history-progress"><progress max="'+total+'" value="'+completed+'" aria-label="行业完成进度"></progress>'+completed+'/'+total+'</span></td><td>'+t.row_count+'</td><td>'+['view','download','delete'].map(function(action){return '<button class="'+(action==='delete'?'quiet delete-button':'quiet')+'" data-task-action="'+action+'" data-task-id="'+esc(t.id)+'"'+(disabled&&action!=='download'?' disabled':'')+'>'+({view:'查看',download:'下载 Excel',delete:'删除'}[action])+'</button>';}).join('')+'</td></tr>';
     }).join('')+'</tbody></table>':'';
     $('#history-page').textContent=(historyPage+1)+' / '+Math.max(1,Math.ceil(historyTotal/10));$('#history-prev').disabled=historyBusy||!historyPage;$('#history-next').disabled=historyBusy||(historyPage+1)*10>=historyTotal;$('#history-undo').hidden=!data.canUndo;
   }
@@ -81,17 +82,24 @@
   }
   async function historyAction(action,id){
     if(previewData)return;
-    if((state.running||state.cancelling||preparing)&&action!=='download')return;
+    if((state.running||state.cancelling||preparing||historyDeleting)&&action!=='download')return;
     try{
       if(action==='delete'){
         if(!window.confirm('删除这条云端任务记录？删除后 7 天内可以撤销。'))return;
-        var removed=await taskRequest('/delete',{ids:[id]});await refreshHistory(id===state.taskId&&!!removed.deleted);historyNote('已删除 '+removed.deleted+' 个任务。'+(removed.blocked?'仍有后台任务，请先查看并停止后再删除。':''));return;
+        await deleteHistory({ids:[id]},id===state.taskId);return;
       }
       var data=await taskRequest('/'+id);
       if(action==='download'){R.download(R.file('xlsx',data.snapshot.rows,data.snapshot));historyNote('已发起此任务 Excel 下载。');return;}
       if(state.running||state.cancelling||preparing)return;
       applySnapshot(data.snapshot);await refreshHistory(false);loadedStatus();
     }catch(e){historyNote(e.message,true);}
+  }
+  async function deleteHistory(body,loadLatest){
+    if(historyDeleting)return;
+    historyDeleting=true;render();historyNote('正在核对后台状态并删除记录，请稍候…');
+    try{var removed=await taskRequest('/delete',body);await refreshHistory(loadLatest&&!!removed.deleted);historyNote('已删除 '+removed.deleted+' 个任务。'+(removed.blocked?'另有 '+removed.blocked+' 个仍在执行或状态未确认，请先停止并稍后重试。':''),!!removed.blocked);}
+    catch(e){historyNote(e.message,true);}
+    finally{historyDeleting=false;render();}
   }
   function status(text,kind){$('#status').textContent=text;$('#status').className='status'+(kind?' '+kind:'');$('#copy-error').hidden=kind!=='err';$('#copy-error').textContent='复制错误信息';}
   function save(){
@@ -175,22 +183,36 @@
     $('#count').textContent=state.rows.length;
     $('#result-note').textContent='条记录 · '+(state.running?'生成中':state.config?(state.complete?'所选批次完成':'部分结果 / 未完成'):'确认后生成');
     $$('.downloads button').forEach(function(b){b.disabled=state.running||!state.config;});
-    $('#start').disabled=state.running||state.cancelling||preparing||!backendReady;
-    var hasJobs=Object.keys(state.jobs||{}).length>0||cloudHistory&&state.taskId&&!state.complete;
+    $('#start').disabled=state.running||state.cancelling||preparing||historyDeleting||!backendReady;
+    var hasJobs=Object.keys(state.jobs||{}).length>0||state.stopPending||cloudHistory&&state.taskId&&!state.complete&&!state.stop;
     $('#stop').disabled=!!previewData||state.cancelling||(!state.running&&!hasJobs);$('#stop').textContent=state.cancelling?'停止中…':'停止生成';
-    $('#clear').disabled=state.running||state.cancelling||preparing;
-    $('#resume').disabled=state.running||state.cancelling||preparing||!backendReady||!state.config||state.complete;
+    $('#clear').disabled=state.running||state.cancelling||preparing||historyDeleting;
+    $('#resume').disabled=state.running||state.cancelling||preparing||historyDeleting||!backendReady||!state.config||state.complete;
     $('#resume').hidden=state.running||!state.config||state.complete||!!previewData;
     $('#stop').hidden=false;
-    $('#history-delete').disabled=state.running||state.cancelling||preparing||!cloudHistory||!($('#history-from').value||$('#history-to').value);
-    $$('#history-list [data-task-action]').forEach(function(b){b.disabled=(state.running||state.cancelling||preparing)&&b.dataset.taskAction!=='download';});
+    $('#history-delete').disabled=state.running||state.cancelling||preparing||historyDeleting||!cloudHistory||!($('#history-from').value||$('#history-to').value);
+    $$('#history-list [data-task-action]').forEach(function(b){b.disabled=(state.running||state.cancelling||preparing||historyDeleting)&&b.dataset.taskAction!=='download';});
     $$('.form input').forEach(function(i){i.disabled=state.running;});
     ['f-timezone','f-skill','f-concurrency','use-now','save-skill','reset-skill'].forEach(function(id){$('#'+id).disabled=state.running;});
     $('#logbox').innerHTML=state.logs.concat(state.warns.map(function(w){return '[告警] '+w;})).map(function(l){return '<div>'+esc(l)+'</div>';}).join('')||'<div class="empty">尚无日志</div>';
     if(state.running&&!state.stop&&Object.keys(controllers).length)status('正在生成 '+Object.keys(controllers).join('、')+'，已完成 '+state.done.filter(function(d){return !d.error;}).length+'/'+selected.length+' 个行业…','warn');
     renderTable();
+    renderProgress();
     var sk=[state.rows.length,state.done.length,state.warns.length,state.complete,state.finishedAt,state.startedAt].join('|');
     if(summaryKey!==sk){summaryKey=sk;$('#report-summary').textContent=state.config?R.summary(state.rows,state):'';}
+  }
+  function renderProgress(){
+    var tiers=preparing?$$('.checks input:checked').map(function(c){return c.value;}):state.config&&state.config.tiers||[];
+    $('#run-progress').hidden=!tiers.length;
+    if(!tiers.length)return;
+    var count=preparing?0:tiers.filter(function(t){return state.done.some(function(d){return d.batch===t&&!d.error;});}).length;
+    var percent=Math.round(count/tiers.length*100),stages=state.progress||{};
+    var title=preparing?'正在创建任务':state.cancelling?'正在停止任务':state.complete?'报表生成完成':state.stop?(state.stopPending?'已请求停止，正在核对后台':'任务已停止'):state.lastError?'任务未完成':state.running?'正在生成报表':'任务待继续 / 取回';
+    $('#run-progress').className='task-progress'+(state.stop?' stopped':state.lastError?' failed':'');$('#run-progress-title').textContent=title;
+    $('#run-progress-ratio').textContent=count+' / '+tiers.length+' · '+percent+'%';$('#run-progress-bar').max=tiers.length;$('#run-progress-bar').value=count;
+    $('#run-progress-note').textContent='已完成 '+count+' 个行业，已保存 '+state.rows.length+' 条记录。'+(state.stopPending?'后台状态尚未完全确认，请稍后重试停止。':'');
+    var names={submitting:'提交中',queued:'后台排队',processing:'检索与整理中',ready:'后台已结束，待取回',completed:'已完成',failed:'未完成',stopped:'已停止'};
+    $('#run-progress-batches').innerHTML=tiers.map(function(t){var d=state.done.find(function(x){return x.batch===t;}),stage=d&&!d.error?'completed':stages[t]||'';if(state.stop&&stage!=='completed'&&stage!=='ready')stage=state.stopPending?'processing':'stopped';return '<span class="'+esc(stage)+'"><b>'+esc(t)+'</b> '+esc(names[stage]||(d&&d.error?'未完成':'等待执行'))+'</span>';}).join('');
   }
   async function health(){
     try{
@@ -234,7 +256,7 @@
     state.rows=Array.from(byId.values()).sort(function(a,b){return tiers.indexOf(a['层级'])-tiers.indexOf(b['层级']);});
   }
   async function run(resume){
-    if(state.running||state.cancelling||preparing||!backendReady||previewData)return;
+    if(state.running||state.cancelling||preparing||historyDeleting||!backendReady||previewData)return;
     var token,cfg;
     try{
       if(resume){if(!state.config||state.complete)return;token=$('#f-token').value.trim();if(!token)throw new Error('请填写访问口令。');var parallel=Number($('#f-concurrency').value||2);if(![1,2,3].includes(parallel))throw new Error('并行行业数须为 1、2 或 3。');cfg=Object.assign({},state.config,{concurrency:parallel});state.config=cfg;}
@@ -252,13 +274,15 @@
       preparing=false;
     }
     try{sessionStorage.setItem(TOKEN,token);}catch(e){/* optional */}
-    if(!resume){resetFilters();Object.assign(state,{taskId:cloudTaskId,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:cfg,skillInstructions:cfg.skillInstructions,complete:false,startedAt:new Date().toISOString(),finishedAt:'',reportDate:cfg.reportDate,reportTime:cfg.reportTime,cutoff:cfg.cutoffDisplay,states:cfg.states.join('、')||'美国 50 州及 DC'});}
+    if(!resume){resetFilters();Object.assign(state,{taskId:cloudTaskId,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},readyJobs:{},progress:{},stopPending:false,config:cfg,skillInstructions:cfg.skillInstructions,complete:false,startedAt:new Date().toISOString(),finishedAt:'',reportDate:cfg.reportDate,reportTime:cfg.reportTime,cutoff:cfg.cutoffDisplay,states:cfg.states.join('、')||'美国 50 州及 DC'});}
+    state.progress=state.progress||{};
     state.running=true;state.stop=false;state.finishedAt='';state.lastError='';save();render();
     if(cloudHistory)refreshHistory(false);
     var queue=cfg.tiers.filter(function(t){return !state.done.some(function(d){return d.batch===t&&!d.error;});}),halt=false;
     async function batch(tier){
         state.done=state.done.filter(function(d){return d.batch!==tier;});
         var controller=new AbortController();controllers[tier]=controller;
+        state.progress[tier]='submitting';
         var started=Date.now(),polls=0,retries=0;
         var timer=setTimeout(function(){controller.abort();},1200000);
         status('正在并行生成 '+Object.keys(controllers).join('、')+'，已完成 '+state.done.filter(function(d){return !d.error;}).length+'/'+cfg.tiers.length+' 个行业…','warn');render();
@@ -285,18 +309,22 @@
             retries=0;
             if(!data.pending)break;
             if(!data.responseId&&!(data.taskPending&&state.taskId))throw new Error('后台任务缺少编号。');
-            if(data.responseId&&state.jobs[tier]!==data.responseId){state.jobs[tier]=data.responseId;save();}
+            var phase=data.status==='queued'?'queued':'processing',checkpoint=state.progress[tier]!==phase;
+            if(data.responseId&&state.jobs[tier]!==data.responseId){state.jobs[tier]=data.responseId;checkpoint=true;}
+            state.progress[tier]=phase;if(checkpoint)save();renderProgress();
             polls++;
             await pause(Math.min(Math.max(Number(data.retryAfterMs)||2500,1000)*(polls<5?1:polls<15?2:3),10000),controller.signal);
           }
           if(!Array.isArray(data.rows))throw new Error('服务器返回的 rows 不是数组。');
           delete state.jobs[tier];
+          state.progress[tier]='completed';
           var before=state.rows.length;merge(data.rows);
           state.done.push({batch:tier,rows:data.rows.length,elapsedMs:Date.now()-started});
           state.coverage.push(Object.assign({},data.coverage,{batch:tier,model:data.config&&data.config.model,responseId:data.config&&data.config.responseId,usage:data.usage||null}));
           state.logs.push('['+tier+'] '+new Date().toISOString()+' · '+data.rows.length+' 行，去重后新增 '+(state.rows.length-before)+' 行 · '+((Date.now()-started)/1000).toFixed(1)+' 秒');
           (data.warnings||[]).forEach(function(w){state.warns.push('['+tier+'] '+w);});
         }catch(e){
+          state.progress[tier]=state.stop?'stopped':'failed';
           state.done.push({batch:tier,rows:0,error:true});
           var message='['+tier+'] '+(state.stop?'用户停止：本批未完成':e.name==='AbortError'||e.name==='TimeoutError'?'请求超时；本批未完成':e.message);
           state.lastError+=(state.lastError?'\n':'')+message;state.warns.push(message);
@@ -333,7 +361,7 @@
     Object.keys(controllers).forEach(function(t){controllers[t].abort();});render();
     try{
       await Promise.allSettled(activeTasks);
-      if(cloudHistory&&state.taskId){var stopped=await taskRequest('/'+state.taskId+'/stop',{});applySnapshot(stopped.snapshot);status('已停止云端任务，已生成的表格仍可下载。','warn');refreshHistory(false);return;}
+      if(cloudHistory&&state.taskId){var stopped=await taskRequest('/'+state.taskId+'/stop',{});applySnapshot(stopped.snapshot);status(state.stopPending?'已请求停止，部分后台状态仍未确认；请稍后重试停止。':Object.keys(state.readyJobs||{}).length?'后台已结束，可继续取回结果，也可删除此记录。':'已停止云端任务，已生成的表格仍可下载。','warn');refreshHistory(false);return;}
       var jobs=Object.entries(state.jobs||{});
       var cancelled=await Promise.allSettled(jobs.map(async function(entry){
         var tier=entry[0],job=entry[1];
@@ -372,10 +400,10 @@
   });
   $('#reset-skill').addEventListener('click',function(){if(state.running)return;$('#f-skill').value=window.SKILL_MD||'';try{localStorage.removeItem(SKILL_STORE);}catch(e){}$('#skill-state').textContent='已恢复默认说明';});
   $('#clear').addEventListener('click',function(){
-    if(state.running||state.cancelling||preparing||previewData)return;
+    if(state.running||state.cancelling||preparing||historyDeleting||previewData)return;
     if(Object.keys(state.jobs||{}).length){status('仍有后台任务，请先继续取回结果或停止任务后再清空。','err');return;}
     resetFilters();
-    Object.assign(state,{taskId:null,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},config:null,complete:false,startedAt:'',finishedAt:'',cutoff:'',states:'',reportDate:'',reportTime:'',skillInstructions:'',lastError:''});
+    Object.assign(state,{taskId:null,rows:[],done:[],logs:[],warns:[],coverage:[],jobs:{},readyJobs:{},progress:{},stopPending:false,config:null,complete:false,startedAt:'',finishedAt:'',cutoff:'',states:'',reportDate:'',reportTime:'',skillInstructions:'',lastError:''});
     save();render();status('已清空，可以重新确认生成。');
   });
   ['csv','xlsx','zip','summary'].forEach(function(kind){$('#dl-'+kind).addEventListener('click',function(){
@@ -394,10 +422,10 @@
   $('#history-next').addEventListener('click',function(){if((historyPage+1)*10<historyTotal){historyPage++;refreshHistory(false);}});
   $('#history-list').addEventListener('click',function(e){var button=e.target.closest('[data-task-action]');if(button)historyAction(button.dataset.taskAction,button.dataset.taskId);});
   $('#history-delete').addEventListener('click',async function(){
-    if(state.running||state.cancelling||preparing)return;
+    if(state.running||state.cancelling||preparing||historyDeleting)return;
     var from=$('#history-from').value,to=$('#history-to').value;if(!from&&!to)return;
     if(!window.confirm('删除所选报表日期范围内的云端任务？正在执行或尚未取回的任务会保留；删除后 7 天内可撤销。'))return;
-    try{var data=await taskRequest('/delete',{from:from,to:to});await refreshHistory(true);historyNote('已删除 '+data.deleted+' 个任务，保留 '+data.blocked+' 个待停止或取回的任务。');}catch(e){historyNote(e.message,true);}
+    await deleteHistory({from:from,to:to},true);
   });
   $('#history-undo').addEventListener('click',async function(){try{var data=await taskRequest('/undo',{});await refreshHistory(false);historyNote('已恢复 '+data.restored+' 个任务。');}catch(e){historyNote(e.message,true);}});
   render();
